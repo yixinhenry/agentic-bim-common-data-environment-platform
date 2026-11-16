@@ -1,0 +1,12 @@
+streamlit>=1.56
+langgraph>=0.4
+langchain>=0.3
+langchain-openai>=0.3
+langchain-mcp-adapters>=0.3
+ifcopenshell>=0.8
+ifcopenshell-mcp==0.8.5
+ezdxf>=1.4,<2
+shapely>=2.0
+python-dotenv>=1.0
+Pillow>=10.0
+pytest>=8.0

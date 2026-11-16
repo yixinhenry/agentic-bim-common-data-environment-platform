@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+.venv/
+__pycache__/
+.pytest_cache/
+.codex_tmp/
+data/
+viewer/dist/
+viewer/node_modules/
+*.pyc
+*.frag
+*.frag.tmp
+
