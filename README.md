@@ -10,6 +10,9 @@ tasks to architectural (ARC), structural (STR), and building-services (MEP) agen
 The interface brings together IFC models, role-specific conversations, task records,
 and a common data environment with WIP, Shared, Published, and Archived states.
 
+[Watch the demonstration](https://youtu.be/StFWHwiCAeQ) ·
+[Explore the platform gallery](https://zachary-wzp.github.io/bim-agent-causal-redteaming/platform/)
+
 ## Capabilities
 
 | Capability | What you can do |
@@ -29,15 +32,11 @@ Attach a DWG drawing in an ARC team conversation and describe the model to creat
 The import pipeline combines drawing geometry with supported semantic evidence;
 uncertain or unsupported geometry remains subject to review.
 
-![Architectural IFC model generated from an attached CAD drawing](assets/images/platform/cad-to-ifc.png)
-
 ### Natural-language model creation
 
 Start a project without an IFC model and describe the requested building. The
 matching discipline agent creates and verifies an initial WIP model. Creation
 refuses to overwrite an existing discipline WIP; later changes use the edit workflow.
-
-![Two-storey architectural IFC model created from a natural-language request](assets/images/platform/natural-language-modeling.png)
 
 ## Quick start
 
