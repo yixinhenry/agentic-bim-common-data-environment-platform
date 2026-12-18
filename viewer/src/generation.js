@@ -1,11 +1,10 @@
 import "./generation.css";
-import { makeModel, projectDrawing, colors } from "./generation-model.js";
+import { $, makeToolbar, colors } from "./viewer-toolbar.js";
 import { makePlan } from "./generation-plan.js";
 
 import { makeMotion } from "./generation-motion.js";
 const motion = makeMotion();
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-const $ = (id) => document.getElementById(id);
 const token = location.hash.slice(1);
 let viewCommand = 0;
 let version = 0,
@@ -81,6 +80,30 @@ function focus(project, ctx) {
   }
   for (const [key, el] of pointers) el.hidden = !shown.has(key);
 }
+const toolbar = makeToolbar({
+  layers: ["arc", "mep", "both"],
+  onView(next) {
+    followView = false;
+    switchView(next);
+    update();
+  },
+  onLayer(next) {
+    followLayers = false;
+    layer = next;
+    update();
+  },
+  onLevel(id) {
+    level = Number(id);
+    update();
+  },
+  onFit() {
+    if (view === "2d") plan.reset();
+    else model?.fit();
+  },
+  onError(message) {
+    status(message);
+  },
+});
 const plan = makePlan($("plan"), focus, motion);
 async function request(extra = "", post = false) {
   const response = await fetch("/preview?version=" + version + extra, {
@@ -100,32 +123,47 @@ function status(label, detail = "", state = "") {
   $("phase").textContent = label;
   $("detail").textContent = detail;
 }
+let loadingModel;
 function switchView(next) {
   if (webglFailed) next = "2d";
-  if (next === "3d") {
-    try {
-      $("model").hidden = false;
-      model ??= makeModel($("model"), focus, motion);
-      if (modelSource !== data) {
-        model.setData(data);
-        modelSource = data;
-      } else model.resize();
-    } catch {
-      webglFailed = true;
-      next = "2d";
-    }
-  }
-  $("model").hidden = next !== "3d";
-  $("plan").hidden = next !== "2d";
   view = next;
-  if (view === "2d") plan.resize();
+  $("plan").hidden = next !== "2d";
+  $("model").hidden = next !== "3d";
+  if (view === "2d") {
+    $("loading").hidden = true;
+    plan.resize();
+    return;
+  }
+  if (!model) {
+    $("loading").textContent = "Preparing 3D…";
+    $("loading").hidden = false;
+    loadingModel ??= import("./generation-model.js")
+      .then(({ makeModel }) => {
+        model = makeModel($("model"), focus, motion);
+        if (view === "3d") {
+          switchView(view);
+          update();
+        }
+      })
+      .catch(() => {
+        webglFailed = true;
+        switchView("2d");
+        update();
+      });
+    return;
+  }
+  $("loading").hidden = true;
+  if (modelSource !== data) {
+    model.setData(data);
+    modelSource = data;
+  } else model.resize();
 }
 let frame = 0;
 function draw() {
   frame = 0;
   motion.begin(performance.now());
   if (view === "2d") plan.show(layer, live);
-  else model.show(layer, live, level);
+  else model?.show(layer, live, level);
   if (motion.active()) frame = requestAnimationFrame(draw);
 }
 function redraw() {
@@ -192,70 +230,48 @@ function activity() {
 }
 function update() {
   if (!data) return;
-  const project = !!data.meshes;
   const complete = live?.state === "complete";
-  const has3d = project || !!(live?.slab || live?.walls.length || live?.placed.length);
-  const arc = !project || data.meshes.some((m) => m.kind === "arc");
-  const mep = project
-    ? data.meshes.some((m) => m.kind === "mep")
-    : !!(view === "3d" ? live?.placed.length : live?.routes.length);
-  if (followLayers || (!mep && layer !== "arc")) layer = mep ? (arc ? "both" : "mep") : "arc";
-  $("project").hidden = !project;
+  const has3d = !!(live?.slab || live?.walls.length || live?.placed.length);
+  const mep = !!(view === "3d" ? live?.placed.length : live?.routes.length);
+  if (followLayers || !mep) layer = mep ? "both" : "arc";
   $("export").hidden = !complete;
   $("export").textContent =
     "Export " + { arc: "ARC", mep: "MEP", both: "Federated" }[layer] + " IFC";
   $("key").hidden = layer === "arc";
-  for (const btn of document.querySelectorAll("[data-layer]")) {
-    btn.disabled = !{ arc, mep, both: arc && mep }[btn.dataset.layer];
-    btn.setAttribute("aria-pressed", btn.dataset.layer === layer);
-  }
-  for (const btn of document.querySelectorAll("[data-view]")) {
-    btn.disabled = btn.dataset.view === "3d" && (!has3d || webglFailed);
-    btn.setAttribute("aria-pressed", btn.dataset.view === view);
-  }
-  const floors = $("floor");
-  floors.hidden = !(live?.built > 1);
-  if (!floors.hidden) {
-    const start = view === "2d" ? 1 : 0;
-    if (floors.dataset.config !== start + "-" + live.built) {
-      floors.dataset.config = start + "-" + live.built;
-      floors.replaceChildren();
-      for (let i = start; i <= live.built; i++)
-        floors.add(new Option(i ? "Level " + i : "All levels", i));
-    }
-    floors.value = Math.max(start, level);
-  }
+  const start = view === "2d" ? 1 : 0;
+  const options = [];
+  if (live?.built > 1)
+    for (let i = start; i <= live.built; i++) options.push([i, i ? "Level " + i : "All levels"]);
+  toolbar({
+    view,
+    layer,
+    available: mep ? ["arc", "mep", "both"] : ["arc"],
+    has3d: has3d && !webglFailed,
+    options,
+    selected: Math.max(start, level),
+  });
   redraw();
   activity();
-  $("stat").textContent = project
-    ? "Selected IFC revision"
-    : live
-      ? engine +
-        " · " +
-        live.storeys +
-        (live.storeys === 1 ? " storey · " : " storeys · ") +
-        live.height +
-        " m per level"
-      : "CAD plan";
-  if (project)
-    status(
-      view === "2d" ? "IFC plan view" : "IFC model",
-      webglFailed
-        ? "Enable WebGL for 3D."
-        : "Scroll to zoom · Drag to " + (view === "2d" ? "pan" : "orbit"),
-    );
-  else if (!live)
+  $("stat").textContent = live
+    ? engine +
+      " · " +
+      live.storeys +
+      (live.storeys === 1 ? " storey · " : " storeys · ") +
+      live.height +
+      " m per level"
+    : "CAD plan";
+  if (!live) {
     status(
       "2D plan",
       engine
         ? "Describe the building and storey count in chat."
         : "Configure DEEPSEEK_API_KEY for live design.",
     );
-  else {
+  } else {
     const detail = [];
     const rejected = Object.values(live.rejected ?? {}).flat().length;
     if (!has3d && live.routes.length) detail.push(live.routes.length + " components");
-    if (rejected) detail.push(rejected + " wall conflicts · finding clear entries");
+    if (rejected) detail.push(rejected + " blocked direct paths");
     if (has3d) {
       if (live.walls.length < data.walls.length || !live.routes.length)
         detail.push(live.walls.length + "/" + data.walls.length + " walls");
@@ -283,7 +299,6 @@ function accept(message) {
     $("entries").dataset.last = "";
     data = message.scene;
     live = null;
-    if (data?.meshes) projectDrawing(data);
     followView = followLayers = true;
     level = 0;
     layer = "arc";
@@ -302,7 +317,7 @@ function accept(message) {
     data.datum = live.height - (data.height - data.datum);
     data.height = live.height;
   }
-  if (!live && !data.meshes && !fresh) {
+  if (!live && !fresh) {
     if (view !== "2d") switchView("2d");
     level = 0;
     layer = "arc";
@@ -311,7 +326,7 @@ function accept(message) {
   if (fresh) {
     $("name").textContent = data.name;
     $("loading").hidden = true;
-    switchView(data.meshes ? "3d" : "2d");
+    switchView("2d");
     plan.setData(data);
   }
   if (followView && view === "2d" && (live?.slab || live?.walls.length)) switchView("3d");
@@ -365,31 +380,6 @@ $("export").onclick = async () => {
     status("Export failed", error.message);
   } finally {
     $("export").disabled = false;
-  }
-};
-$("view").onclick = (e) => {
-  if (!e.target.dataset.view) return;
-  followView = false;
-  switchView(e.target.dataset.view);
-  update();
-};
-$("layer").onclick = (e) => {
-  if (!e.target.dataset.layer) return;
-  followLayers = false;
-  layer = e.target.dataset.layer;
-  update();
-};
-$("floor").onchange = (e) => {
-  level = Number(e.target.value);
-  update();
-};
-$("fit").onclick = () => (view === "2d" ? plan.reset() : model.fit());
-$("full").onclick = async () => {
-  try {
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else await $("workspace").requestFullscreen();
-  } catch {
-    status("Full screen unavailable", "Try browser zoom.");
   }
 };
 new ResizeObserver(() => {

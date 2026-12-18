@@ -65,23 +65,19 @@ class PreviewChannel:
         with self._changed:
             self._ifc_slots = slots
 
-    def project_plan(self, db_path):
-        from . import projects
-        from .preview_ifc import read_models
+    def allows_model(self, project_id, kind, state, identity=None):
+        from .domain import ROLE_PROFILES, ProjectRole
 
         with self._changed:
-            slots = self._ifc_slots
-            if not slots or self._closed:
-                raise ValueError("No active project models.")
-        paths = {
-            kind: projects.resolve_ifc(db_path, self.scope[0], kind + ".ifc", state)[1]
-            for kind, state in slots
-        }
-        drawing = read_models(paths)
-        with self._changed:
-            if self._closed or self._ifc_slots != slots:
-                raise ValueError("The model selection changed.")
-        return drawing
+            return (
+                not self._closed
+                and project_id == self.scope[0]
+                and (kind, state) in self._ifc_slots
+                and (
+                    identity is None
+                    or ROLE_PROFILES[ProjectRole(self.scope[1])].identity == identity
+                )
+            )
 
     def set_visible(self, visible):
         """Change the live overlay without replacing the study or cancelling work."""

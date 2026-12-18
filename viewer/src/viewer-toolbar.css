@@ -58,3 +58,55 @@ select:focus-visible {
   color: #135cb3;
   box-shadow: 0 1px 3px #2f4c6526;
 }
+
+header {
+  background: #fff;
+  gap: 8px;
+}
+header .tools {
+  display: flex;
+  gap: 4px;
+}
+header .tools button {
+  padding: 0;
+  width: 32px;
+  display: grid;
+  place-items: center;
+}
+header svg {
+  width: 17px;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  fill: none;
+}
+#floor {
+  font-size: 12px;
+  min-width: 96px;
+  max-width: clamp(115px, 24vw, 245px);
+  text-overflow: ellipsis;
+}
+@media (max-width: 660px) {
+  header {
+    gap: 6px;
+    padding: 8px;
+  }
+  header .switch button {
+    padding: 0 7px;
+  }
+  header:has(#floor:not([hidden])) .spacer {
+    flex-basis: 0;
+  }
+}
+@media (max-width: 540px) {
+  header .tools {
+    margin-left: auto;
+  }
+  #floor:not([hidden]) {
+    flex-grow: 1;
+    max-width: calc(100% - 82px);
+  }
+  header:has(#floor:not([hidden])) .spacer {
+    flex-basis: 100%;
+    height: 0;
+  }
+}

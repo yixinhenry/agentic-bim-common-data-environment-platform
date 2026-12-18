@@ -1,114 +1,144 @@
 @import "./viewer-toolbar.css";
-body {
-  display: flex;
-  flex-direction: column;
+* {
+  box-sizing: border-box;
 }
-header {
-  background: white;
-}
-main {
-  position: relative;
-  flex: 1;
-  min-height: 0;
+[hidden] {
+  display: none !important;
 }
 html,
 body,
-#viewer {
-  width: 100%;
+#workspace {
   height: 100%;
+  width: 100%;
   margin: 0;
   overflow: hidden;
 }
-body {
-  background: #e8edf2;
+#workspace {
+  background: #fff;
+  color: #1c3547;
   font:
-    13px Inter,
-    system-ui,
+    13px/1.5 system-ui,
+    "Microsoft YaHei",
     sans-serif;
-  color: #172033;
-}
-canvas {
-  display: block;
-}
-#cde-progress {
-  position: absolute;
-  top: 12px;
-  left: 50%;
-  z-index: 3;
-  transform: translateX(-50%);
   display: flex;
+  flex-direction: column;
+}
+#stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  isolation: isolate;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid #d8e0e8;
-  border-radius: 8px;
-  box-shadow: 0 4px 16px #1720331c;
 }
-#cde-progress span {
-  padding: 8px 18px;
-  color: #7b8797;
-  border-right: 1px solid #d8e0e8;
-}
-#cde-progress span:last-child {
-  border-right: 0;
-}
-#cde-progress .active {
-  background: #2563eb;
-  color: white;
-  font-weight: 600;
-}
-#status,
-#selection,
-#legend {
-  position: absolute;
-  z-index: 3;
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid #d8e0e8;
-  border-radius: 8px;
-  box-shadow: 0 4px 16px #1720331c;
-}
-#status {
-  top: 12px;
-  left: 12px;
-  padding: 8px 11px;
-}
-#legend {
-  bottom: 12px;
-  right: 12px;
-  padding: 8px 11px;
-  display: flex;
-  gap: 12px;
-}
-#selection {
-  left: 12px;
-  bottom: 12px;
-  padding: 9px 12px;
-  max-width: 48%;
-}
-.dot {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  margin-right: 5px;
-}
-
-#plan[hidden] {
-  display: none;
-}
+#viewer,
 #plan {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   touch-action: none;
-  cursor: grab;
+}
+#viewer {
+  background: #e5ecf2;
+}
+#viewer canvas {
+  display: block;
+}
+#plan {
   background:
     radial-gradient(#d9e3e9 0.7px, transparent 0.9px) center/18px 18px,
     #f6f9fb;
+  cursor: grab;
 }
 #plan:active {
   cursor: grabbing;
 }
-#plan:not([hidden]) ~ #legend {
+#status,
+#selection {
+  position: absolute;
+  left: 12px;
+  background: #fffffff5;
+  box-shadow: 0 2px 10px #1c354714;
+  border: 1px solid #dce4ea;
+  border-radius: 7px;
+  padding: 7px 11px;
+  max-width: calc(100% - 24px);
+  overflow-wrap: anywhere;
   pointer-events: none;
+}
+#status {
+  top: 12px;
+}
+#status[aria-busy="true"]::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 50%;
+  border: 2px solid #c9deea;
+  border-top-color: #176cb4;
+  vertical-align: -2px;
+  animation: spin 0.85s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #status::before {
+    animation: none !important;
+  }
+}
+#selection {
+  bottom: 12px;
+  border-left: 3px solid #2465bc;
+}
+footer,
+#legend,
+#legend span,
+#cde-progress {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+footer {
+  padding: 9px 12px;
+  justify-content: space-between;
+  border-top: 1px solid #dce4ea;
+  font-size: 12px;
+  color: #476075;
+  flex-wrap: wrap;
+}
+#legend {
+  flex-wrap: wrap;
+}
+#legend span {
+  gap: 5px;
+  font-weight: 600;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+#cde-progress {
+  color: #65798c;
+  gap: 4px;
+  font-size: 11px;
+}
+#cde-progress span {
+  padding: 3px 7px;
+}
+#cde-progress .active {
+  background: #eaf3fe;
+  color: #135cb3;
+  border-radius: 5px;
+  font-weight: 600;
+}
+@media (max-width: 540px) {
+  #cde-progress span:not(.active) {
+    display: none;
+  }
 }

@@ -216,7 +216,7 @@ def preview_ifc(scene: dict, layer: str = "both") -> bytes:
 
 
 def read_models(paths):
-    """Read selected, role-visible IFC slots in a common world coordinate frame."""
+    """Offline geometry check for small IFC exports. The viewer uses Fragments."""
     import ifcopenshell
     import ifcopenshell.geom
 
@@ -241,7 +241,7 @@ def read_models(paths):
                 coordinates += len(verts) + len(faces)
                 if coordinates > 3500000 or len(meshes) > 10000:
                     raise ValueError(
-                        "Model too large. Turn off Visualize generation to use the standard viewer."
+                        "Model exceeds the offline export check limit."
                     )
                 if verts and faces:
                     for i in range(3):

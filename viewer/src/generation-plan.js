@@ -1,7 +1,13 @@
-import { colors, limits } from "./generation-model.js";
+import { colors } from "./viewer-toolbar.js";
 import { partialPath } from "./generation-motion.js";
+export function limits(data) {
+  const [l, b, r, t] = data.bounds;
+  return { x: (l + r) / 2, y: (b + t) / 2, w: r - l, h: t - b };
+}
+
 const axes = { str: "#b45a12", wall: "#243d4c", detail: "#71909d", shaft: "#ae5609" };
-export function makePlan(canvas, focus, motion) {
+export function makePlan(canvas, focus = () => {}, motion, onPick) {
+  let selected;
   const ctx = canvas.getContext("2d");
   let data, extent, width, height, scale, pan, zoom, start, layout, paths, live;
 
@@ -12,6 +18,7 @@ export function makePlan(canvas, focus, motion) {
     ];
   }
   function reset() {
+    if (data) extent = limits(data);
     zoom = 1;
     pan = { x: 0, y: 0 };
     resize();
@@ -26,7 +33,8 @@ export function makePlan(canvas, focus, motion) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     draw();
   }
-  function setData(source) {
+  function setData(source, keepCamera = false) {
+    const lastExtent = extent;
     data = source;
     extent = limits(data);
     paths = new Map();
@@ -39,7 +47,10 @@ export function makePlan(canvas, focus, motion) {
 
     live = null;
     layout = "arc";
-    reset();
+    if (keepCamera && lastExtent) {
+      extent = lastExtent;
+      draw();
+    } else reset();
   }
   function services() {
     for (const [i, run] of live.routes.entries()) {
@@ -127,6 +138,23 @@ export function makePlan(canvas, focus, motion) {
         ctx.fill("evenodd");
       }
     }
+    for (const part of data.parts ?? []) {
+      for (const [k, path] of part.paths) {
+        ctx.strokeStyle = axes[k] || k;
+        ctx.lineWidth = (part.kind === "MEP" ? 1.65 : 1) / scale;
+        ctx.stroke(path);
+      }
+    }
+    if (selected) {
+      const item = data.parts
+        ?.find((p) => p.model === selected.model && p.elements.has(selected.id))
+        ?.elements.get(selected.id);
+      if (item) {
+        ctx.strokeStyle = "#da346a";
+        ctx.lineWidth = 3 / scale;
+        ctx.stroke(item.path);
+      }
+    }
     for (const [k, path] of paths) {
       const service = k.startsWith("#");
       const discipline = service ? "mep" : k === "str" ? "str" : "arc";
@@ -177,11 +205,44 @@ export function makePlan(canvas, focus, motion) {
   canvas.onpointercancel = () => {
     start = null;
   };
-  canvas.onpointerup = canvas.onpointercancel;
+  canvas.onpointerup = (e) => {
+    const pick =
+      onPick && start && data?.parts && Math.hypot(e.offsetX - start.x, e.offsetY - start.y) < 4;
+    start = null;
+    if (!pick) return;
+    const x = (e.offsetX - width / 2 - pan.x) / scale + extent.x;
+    const y = (height / 2 + pan.y - e.offsetY) / scale + extent.y;
+    ctx.save();
+    ctx.resetTransform();
+    let hit;
+    // Probe visible linework only. Prefer the closest edge on the topmost layer.
+    for (const pixels of [2, 5]) {
+      const pad = pixels / scale;
+      ctx.lineWidth = 2 * pad;
+      for (let i = data.parts.length - 1; i >= 0 && !hit; i--) {
+        const part = data.parts[i];
+        for (const item of part.elements.values()) {
+          const [l, b, r, t] = item.bounds;
+          if (x < l - pad || x > r + pad || y < b - pad || y > t + pad) continue;
+          if (ctx.isPointInStroke(item.path, x, y)) {
+            hit = { model: part.model, id: item.id };
+            break;
+          }
+        }
+      }
+      if (hit) break;
+    }
+    ctx.restore();
+    if (hit) onPick(hit);
+  };
   return {
     setData,
     reset,
     resize,
+    highlight(hit) {
+      selected = hit;
+      draw();
+    },
     show(layer, job) {
       layout = layer;
       live = job;

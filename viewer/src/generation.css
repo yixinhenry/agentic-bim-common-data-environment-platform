@@ -82,29 +82,9 @@ canvas:active {
   white-space: nowrap;
 }
 #stat,
-#detail,
-#project {
+#detail {
   color: #62778a;
   font-size: 12px;
-}
-#tools {
-  position: absolute;
-  right: 12px;
-  top: 12px;
-  display: grid;
-  gap: 4px;
-}
-#tools button {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  padding: 0;
-}
-svg {
-  width: 17px;
-  stroke: currentColor;
-  stroke-width: 1.65;
-  fill: none;
 }
 #key,
 #live {
@@ -223,6 +203,7 @@ footer {
   width: 18px;
   height: 21px;
   stroke: white;
+  stroke-width: 1.65;
   fill: var(--ink);
 }
 .pointer span {

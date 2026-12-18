@@ -2,54 +2,8 @@ import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
-export const colors = { Air: "#008c7b", Water: "#2563eb", Power: "#d97706" };
-export function limits(data) {
-  const [l, b, r, t] = data.bounds;
-  return { x: (l + r) / 2, y: (b + t) / 2, w: r - l, h: t - b };
-}
-
-function colorFor(type) {
-  if (/Duct|Air/.test(type)) return colors.Air;
-  if (/Cable|Electric|Outlet/.test(type)) return colors.Power;
-  return colors.Water;
-}
-
-function triangleMesh(part, origin) {
-  const g = new T.BufferGeometry();
-  const vertices = part.vertices.slice();
-  for (let i = 0; i < vertices.length; i += 3) {
-    vertices[i] -= origin.x;
-    vertices[i + 1] -= origin.y;
-    vertices[i + 2] -= origin.z;
-  }
-  g.setAttribute("position", new T.Float32BufferAttribute(vertices, 3));
-  g.setIndex(part.indices);
-  g.computeVertexNormals();
-  return g;
-}
-
-// Extract projected sharp edges once. Hidden disciplines never contribute lines.
-export function projectDrawing(data) {
-  const origin = { ...limits(data), z: data.zmin };
-  for (const part of data.meshes) {
-    const g = triangleMesh(part, origin);
-    const edges = new T.EdgesGeometry(g, 24);
-    const v = edges.attributes.position.array;
-    const ink = part.kind === "mep" ? colorFor(part.type) : part.kind === "str" ? "str" : "wall";
-    for (let i = 0; i < v.length; i += 6) {
-      if (v[i] === v[i + 3] && v[i + 1] === v[i + 4]) continue;
-      data.lines.push([
-        v[i] + origin.x,
-        v[i + 1] + origin.y,
-        v[i + 3] + origin.x,
-        v[i + 4] + origin.y,
-        ink,
-      ]);
-    }
-    g.dispose();
-    edges.dispose();
-  }
-}
+import { colors } from "./viewer-toolbar.js";
+import { limits } from "./generation-plan.js";
 
 export function makeModel(canvas, focus, motion) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -149,17 +103,7 @@ export function makeModel(canvas, focus, motion) {
     fading = null;
     walls.length = 0;
     floor = false;
-    if (data.meshes) {
-      for (const part of data.meshes) {
-        const service = part.kind === "mep";
-        solid(
-          triangleMesh(part, base),
-          service ? mep : arc,
-          service ? colorFor(part.type) : "#dae4ec",
-          service ? null : "#698195",
-        );
-      }
-    } else {
+    {
       // Retain detail lines on the floor plane, including windows, stairs and fixtures.
       const coords = [];
       for (const [x, y, u, v, k] of data.lines) {
@@ -345,7 +289,7 @@ export function makeModel(canvas, focus, motion) {
 
   function show(layer, live, level) {
     preparing = true;
-    if (!data.meshes && live) {
+    if (live) {
       if (live.slab && !floor) {
         slabOrWall(live.slabProfile || data.slab, 0.18, "#d1dee6", "#698099").position.z = -0.18;
         floor = true;

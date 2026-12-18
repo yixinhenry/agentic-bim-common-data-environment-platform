@@ -556,10 +556,11 @@ def model_query(
     for discipline, state in choice:
         record = slots[(discipline, state.value)]
         path = Path(record["path"])
+        stat = path.stat()
         tokens.append(f"{state.value}:{discipline}")
         versions.append(
             f"{state.value}:{discipline}:{record['updated_at']}:"
-            f"{path.stat().st_size}"
+            f"{stat.st_size}:{stat.st_mtime_ns}"
         )
     return ",".join(tokens), "|".join(versions)
 
@@ -568,7 +569,7 @@ def _choice_label(choice: tuple[tuple[str, CDEState], ...]) -> str:
     if len(choice) == 1:
         discipline, state = choice[0]
         return f"{discipline} · {state.value}"
-    return f"Federated Shared: {' + '.join(discipline for discipline, _ in choice)}"
+    return f"Federated · {choice[0][1].value} · {' + '.join(discipline for discipline, _ in choice)}"
 
 
 def render_model_actions(project_id: int, project_role: ProjectRole) -> None:

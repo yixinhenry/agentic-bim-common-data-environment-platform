@@ -7,37 +7,13 @@
   </head>
   <body>
     <main id="workspace">
-      <header>
-        <div class="switch" id="view" aria-label="View">
-          <button data-view="2d" aria-pressed="true">2D</button>
-          <button data-view="3d" disabled>3D</button>
-        </div>
-        <div class="switch" id="layer" aria-label="Discipline">
-          <button data-layer="arc" aria-pressed="true">ARC</button>
-          <button data-layer="mep" disabled>MEP</button>
-          <button data-layer="both" disabled>Federated</button>
-        </div>
-        <div class="spacer"></div>
-        <select id="floor" aria-label="Storey" hidden></select>
-        <span id="project" hidden>Project IFC</span>
-      </header>
+      <header></header>
       <section id="stage" aria-label="Drawing and 3D model">
         <canvas id="model" hidden></canvas>
         <canvas id="plan"></canvas>
         <div id="agents"></div>
         <div id="tag"><b id="name"></b><span id="stat"></span></div>
         <div id="live" hidden></div>
-        <div id="tools">
-          <button id="fit" aria-label="Fit to view" title="Fit to view">
-            <svg viewBox="0 0 24 24">
-              <path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" />
-              <rect x="8" y="8" width="8" height="8" rx="1" />
-            </svg>
-          </button>
-          <button id="full" aria-label="Full screen" title="Full screen">
-            <svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6" /></svg>
-          </button>
-        </div>
         <div id="key" hidden>
           <span><i style="background: #008c7b"></i>Air</span>
           <span><i style="background: #2563eb"></i>Water</span>

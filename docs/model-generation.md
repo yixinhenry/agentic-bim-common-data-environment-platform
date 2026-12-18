@@ -19,7 +19,15 @@ For a full demonstration, select **Example · HK18 typical housing floor**, turn
 
 The annotated HK18 study uses 18 flat boundaries, door openings and shaft locations. It tests direct paths against walls, routes mains and branches, places terminals, and coordinates elevations in the core and each wing. Red markers identify blocked routes or active intersections. Resolved 3D markers briefly turn green. A review checks wall and slab conflicts and verifies that each terminal connects to a supply path. Multiple storeys reuse the checked floor with aligned risers through slab openings. Other drawings use a clear straight corridor for the three systems. These conceptual checks cover the modeled geometry and exclude structural checks, capacity calculations and code compliance.
 
-Use **2D**, **3D**, **ARC**, **MEP**, **Federated** and the level selector to inspect available geometry. Project IFC plans use projected model edges. Use 3D for element selection and clash highlighting. Export the current discipline selection as IFC4 before switching drawings or closing the preview. A live design is a study and leaves project WIP and issue records unchanged.
+Use **2D**, **3D**, the discipline controls and the storey selector to inspect available geometry. Export the current discipline selection as IFC4 before switching drawings or closing the preview. A live design is a study and leaves project WIP and issue records unchanged.
+
+### Viewing project IFC files
+
+Select a model or federation from the project selector. **ARC**, **STR**, **MEP** and **Federated** filter the loaded disciplines. The toolbar also provides **Fit to view** and **Full screen**. Click a component in either view to select it for chat. Opening a clash focuses the affected components in 3D.
+
+**2D** projects one storey from the loaded Fragments model. It shows plan edges without producing a separate IFC file or a horizontal section cut. The viewer groups storeys by elevation, falling back to names when elevations are missing. **Unassigned** lists geometry without a storey. The footer identifies the disciplines present on the selected level. Choose **3D → All levels** to return to the full model.
+
+Plans are computed on demand. The viewer caches up to six discipline and storey combinations with a shared limit of 480,000 edges. Changing model revisions clears the in-view cache. The server streams model files and caches the compact selection metadata of up to three large models. The first pick on a large model can take several seconds.
 
 ## DWG reference generation
 

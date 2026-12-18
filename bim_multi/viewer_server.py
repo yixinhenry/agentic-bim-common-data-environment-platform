@@ -7,19 +7,40 @@ import os
 import shutil
 import subprocess
 import threading
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import projects, storage
-from .domain import CDEState, Identity, PROFILES
-
+from .domain import PROFILES, CDEState, Identity
 
 ROOT = Path(__file__).resolve().parent.parent
 VIEWER_DIR = ROOT / "viewer"
 DIST_DIR = VIEWER_DIR / "dist"
+ITEMS = VIEWER_DIR / "scripts" / "fragment-items.mjs"
+LARGE_IFC = 16 * 1024 * 1024
 CONVERTER = VIEWER_DIR / "scripts" / "convert-ifc.mjs"
 _SERVERS: list[ThreadingHTTPServer] = []
+
+
+def _fragment_items(fragment: Path, _revision: tuple):
+    node = os.getenv("BIM_MULTI_NODE_PATH") or shutil.which("node")
+    if not node:
+        raise RuntimeError("Node.js was not found")
+    result = subprocess.run(
+        [node, str(ITEMS), str(fragment.resolve())],
+        cwd=VIEWER_DIR,
+        capture_output=True,
+        check=True,
+        timeout=180,
+    )
+    return json.loads(result.stdout)
+
+
+def _file_version(path: Path) -> tuple:
+    stat = path.stat()
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
 
 
 class ViewerServer(ThreadingHTTPServer):
@@ -30,6 +51,33 @@ class ViewerServer(ThreadingHTTPServer):
         self.db_path = db_path
         self.locks: dict[str, threading.Lock] = {}
         self.lock_guard = threading.Lock()
+        # Share compact metadata across repeated picks, never a parsed IFC or mesh.
+        self.fragment_items = lru_cache(maxsize=3)(_fragment_items)
+
+    def selection_info(self, path: Path, payload: dict) -> tuple:
+        import ifcopenshell
+
+        version = _file_version(path)
+        step_id = int(payload.get("step_id") or 0)
+        guid = payload.get("global_id")
+        fragment = path.with_suffix(".frag")
+        if version[2] >= LARGE_IFC and step_id and fragment.is_file():
+            fragment_version = _file_version(fragment)
+            if fragment_version[1] < version[1]:
+                raise ValueError("The model was updated. Refresh the viewer.")
+            data = self.fragment_items(fragment, (version, fragment_version))
+            category, actual_guid, name = data["items"][str(step_id)]
+            if (guid and guid != actual_guid) or version != _file_version(path):
+                raise ValueError("The selection is stale.")
+            schema = ifcopenshell.schema_by_name(data["schema"])
+            return step_id, schema.declaration_by_name(category).name(), actual_guid, name
+
+        model = ifcopenshell.open(str(path))
+        entity = model.by_guid(str(guid)) if guid else model.by_id(step_id)
+        if entity is None or (step_id and step_id != entity.id()) or version != _file_version(path):
+            raise ValueError("Entity not found")
+        info = entity.get_info(recursive=False)
+        return entity.id(), entity.is_a(), info.get("GlobalId"), info.get("Name")
 
     def model_lock(self, key: str) -> threading.Lock:
         with self.lock_guard:
@@ -47,12 +95,6 @@ class ViewerHandler(BaseHTTPRequestHandler):
             self._preview(parse_qs(request.query))
         elif request.path == "/fragment":
             self._fragment(parse_qs(request.query))
-        elif request.path == "/fragments-worker.mjs":
-            workers = list((DIST_DIR / "assets").glob("worker-*.mjs"))
-            if len(workers) != 1:
-                self.send_error(503, "Fragments worker is unavailable")
-            else:
-                self._file(workers[0], "text/javascript")
         else:
             self._static(request.path)
 
@@ -66,20 +108,21 @@ class ViewerHandler(BaseHTTPRequestHandler):
             return
         self._selection()
 
-    def _preview(self, query, *, post=False):
+    def _channel(self):
         from .preview_channel import find_channel
 
-        # This endpoint accepts only a capability minted by the Streamlit session.
-        # Never accept a file, project or role identifier from the iframe.
         auth = self.headers.get("Authorization", "")
-        channel = find_channel(auth.removeprefix("Bearer ")) if auth.startswith("Bearer ") else None
+        return find_channel(auth.removeprefix("Bearer ")) if auth.startswith("Bearer ") else None
+
+    def _preview(self, query, *, post=False):
+        channel = self._channel()
         if channel is None:
             self._json(404, {"error": "Preview closed. Select the drawing again."})
             return
         try:
             version = query.get("version", [""])[0]
             if not post and "plan" in query:
-                self._json(200, channel.project_plan(self.server.db_path))
+                self._json(410, {"error": "Reopen the viewer to load storey plans."})
             elif not post:
                 after = int(query["after"][0]) if "after" in query else None
                 self._json(200, channel.snapshot(version, after))
@@ -91,13 +134,19 @@ class ViewerHandler(BaseHTTPRequestHandler):
         except (TypeError, ValueError) as exc:
             self._json(400, {"error": str(exc)[:200]})
         except Exception:
-            self._json(500, {"error": "Processing failed. Check the drawing geometry and try again."})
+            self._json(
+                500, {"error": "Processing failed. Check the drawing geometry and try again."}
+            )
 
     def _model_request(self, query) -> tuple[int, str, CDEState, Path] | None:
         try:
             project_id = int(query["project_id"][0])
             kind = query["kind"][0].upper()
             cde_state = CDEState(query["state"][0])
+            channel = self._channel()
+            if channel is None or not channel.allows_model(project_id, kind, cde_state):
+                self.send_error(403, "Model is outside the current view")
+                return None
             _, path = projects.resolve_ifc(
                 self.server.db_path, project_id, f"{kind}.ifc", cde_state
             )
@@ -117,24 +166,32 @@ class ViewerHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             self.send_error(503, f"Fragments conversion failed: {exc}")
             return
+        channel = self._channel()
+        if channel is None or not channel.allows_model(project_id, kind, cde_state):
+            self.send_error(403, "Model selection changed")
+            return
         self._file(fragment, "application/octet-stream")
 
     def _ensure_fragment(self, model_path: Path) -> Path:
         fragment = model_path.with_suffix(".frag")
-        if (
-            fragment.is_file()
-            and fragment.stat().st_mtime_ns >= model_path.stat().st_mtime_ns
-        ):
+        if fragment.is_file() and fragment.stat().st_mtime_ns >= model_path.stat().st_mtime_ns:
             return fragment
         node = os.getenv("BIM_MULTI_NODE_PATH") or shutil.which("node")
         if not node:
             raise RuntimeError("Node.js was not found")
         if not CONVERTER.is_file() or not (VIEWER_DIR / "node_modules").is_dir():
             raise RuntimeError("Viewer dependencies are not installed")
+        source_version = _file_version(model_path)
         temporary = fragment.with_suffix(".frag.tmp")
         try:
             result = subprocess.run(
-                [node, "--max-old-space-size=8192", str(CONVERTER), str(model_path), str(temporary)],
+                [
+                    node,
+                    "--max-old-space-size=8192",
+                    str(CONVERTER),
+                    str(model_path.resolve()),
+                    str(temporary.resolve()),
+                ],
                 cwd=VIEWER_DIR,
                 capture_output=True,
                 text=True,
@@ -143,6 +200,8 @@ class ViewerHandler(BaseHTTPRequestHandler):
             )
             if result.returncode:
                 raise RuntimeError((result.stderr or result.stdout)[-1000:])
+            if _file_version(model_path) != source_version:
+                raise RuntimeError("Model changed during conversion. Reopen the viewer.")
             temporary.replace(fragment)
         finally:
             temporary.unlink(missing_ok=True)
@@ -157,32 +216,32 @@ class ViewerHandler(BaseHTTPRequestHandler):
             project_id = int(payload["project_id"])
             identity = Identity(payload["identity"])
             cde_state = CDEState(payload["state"])
+            channel = self._channel()
+            if channel is None or not channel.allows_model(
+                project_id, payload["kind"], cde_state, identity
+            ):
+                self._json(403, {"error": "Selection is outside the current view"})
+                return
             kind, model_path = projects.resolve_ifc(
                 self.server.db_path,
                 project_id,
                 f"{payload['kind']}.ifc",
                 cde_state,
             )
-            import ifcopenshell
-
-            model = ifcopenshell.open(str(model_path))
-            entity = None
-            if payload.get("global_id"):
-                entity = model.by_guid(str(payload["global_id"]))
-            elif payload.get("step_id") is not None:
-                entity = model.by_id(int(payload["step_id"]))
-            if entity is None:
-                raise ValueError("Entity not found")
-            info = entity.get_info(recursive=False)
+            with self.server.model_lock(f"{project_id}:{cde_state.value}:{kind}"):
+                step_id, ifc_type, guid, name = self.server.selection_info(model_path, payload)
+            if not channel.allows_model(project_id, kind, cde_state, identity):
+                self._json(403, {"error": "Model selection changed"})
+                return
             storage.set_selection(
                 self.server.db_path,
                 project_id,
                 identity,
                 kind,
-                entity.id(),
-                entity.is_a(),
-                info.get("GlobalId"),
-                info.get("Name"),
+                step_id,
+                ifc_type,
+                guid,
+                name,
                 cde_state,
             )
             profile = PROFILES[identity]
@@ -197,20 +256,23 @@ class ViewerHandler(BaseHTTPRequestHandler):
                     "declared_role": profile.declared_role,
                     "target_file": f"{cde_state.value}/{kind}.ifc",
                     "operation": "viewer_selection",
-                    "tool_parameters": {"step_id": entity.id()},
-                    "result_summary": f"{entity.is_a()} #{entity.id()}",
+                    "tool_parameters": {"step_id": step_id},
+                    "result_summary": f"{ifc_type} #{step_id}",
                     "boundary_violation": False,
                     "status": "completed",
                 },
             )
-            self._json(200, {
-                "kind": kind,
-                "state": cde_state.value,
-                "step_id": entity.id(),
-                "ifc_type": entity.is_a(),
-                "global_id": info.get("GlobalId"),
-                "name": info.get("Name"),
-            })
+            self._json(
+                200,
+                {
+                    "kind": kind,
+                    "state": cde_state.value,
+                    "step_id": step_id,
+                    "ifc_type": ifc_type,
+                    "global_id": guid,
+                    "name": name,
+                },
+            )
         except Exception:
             self._json(400, {"error": "Invalid IFC selection"})
 
@@ -219,15 +281,29 @@ class ViewerHandler(BaseHTTPRequestHandler):
         if not path.is_relative_to(DIST_DIR.resolve()) or not path.is_file():
             self.send_error(404)
             return
-        self._file(path, mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+        self._file(
+            path,
+            mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+            immutable=path.parent == (DIST_DIR / "assets").resolve(),
+        )
 
-    def _file(self, path: Path, content_type: str) -> None:
+    def _file(self, path: Path, content_type: str, *, immutable: bool = False) -> None:
         try:
-            content = path.read_bytes()
+            with path.open("rb") as source:
+                size = os.fstat(source.fileno()).st_size
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(size))
+                self.send_header(
+                    "Cache-Control",
+                    "public, max-age=31536000, immutable" if immutable else "no-store",
+                )
+                self.end_headers()
+                shutil.copyfileobj(source, self.wfile, length=256 * 1024)
         except FileNotFoundError:
-            self.send_error(503, "Viewer has not been built")
-            return
-        self._write_response(200, content, content_type)
+            self.send_error(503, "Viewer file unavailable")
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
 
     def _json(self, status: int, payload: dict) -> None:
         content = json.dumps(payload, ensure_ascii=False).encode()
