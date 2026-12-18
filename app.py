@@ -177,16 +177,26 @@ def render_project_files(project_id: int) -> None:
     st.markdown("#### Project files")
     can_save_ifc = role in MOD_ROLES and discipline is not None
     can_save_cad = discipline == "ARC"
+    if not can_save_ifc:
+        identity = ROLE_PROFILES[role].identity if discipline else Identity.ARC
+        example = MOD_ROLES_BY_IDENTITY[identity][0].value
+        st.caption(
+            f"IFC uploads require a modeling role. For {identity.value} models, "
+            f"select **{example}** in the sidebar."
+        )
     if can_save_ifc or can_save_cad:
         types = (["ifc"] if can_save_ifc else []) + (["dwg", "dxf"] if can_save_cad else [])
         if can_save_ifc:
             record = slots.get((discipline, CDEState.WIP.value))
-            st.caption(f"{discipline} WIP · " + (record["original_filename"] if record else "Not uploaded"))
-        if can_save_cad:
-            st.caption("DWG / DXF · Architectural reference")
+            st.caption(f"{discipline} WIP · IFC · " + (record["original_filename"] if record else "Not uploaded"))
+        if can_save_ifc and can_save_cad:
+            upload_label = "Upload IFC model or CAD drawing (DWG / DXF)"
+        elif can_save_ifc:
+            upload_label = f"Upload or replace {discipline} IFC model"
+        else:
+            upload_label = "Upload CAD drawing (DWG / DXF)"
         upload = st.file_uploader(
-            "Upload drawing or model" if can_save_ifc and can_save_cad else
-            ("Upload CAD drawing" if can_save_cad else f"Upload or replace {discipline} WIP"),
+            upload_label,
             type=types,
             key=f"project-file-{project_id}-{role.value}",
         )
@@ -211,8 +221,6 @@ def render_project_files(project_id: int) -> None:
                     st.session_state[f"viewer-models-{project_id}-{role.value}"] = selected
                     st.session_state.pop("viewer_clash", None)
                     st.success(f"Saved {upload.name}. Close Project to view it.")
-    else:
-        st.caption("WIP upload is available to concrete MOD roles.")
 
     for kind, label, file_type in [
         ("COST", "Cost.csv (optional)", ["csv"]),

@@ -247,8 +247,6 @@ def test_layout_stream_cancel_and_stale_export():
 
 
 def test_project_viewer_starts_empty_and_never_lists_other_project_files(tmp_path, monkeypatch):
-    from io import BytesIO
-
     from streamlit.testing.v1 import AppTest
     from bim_multi import config, generation_ui, projects, storage, viewer_server
 
@@ -263,11 +261,17 @@ def test_project_viewer_starts_empty_and_never_lists_other_project_files(tmp_pat
     (tmp_path / "layout_examples" / "unrelated.ifc").touch()
     projects.create(db, config.PROJECTS_DIR, "New project")
     source = projects.create(db, config.PROJECTS_DIR, "Uploaded project")
-    projects.save_upload(db, source, "ARC", "own.ifc", BytesIO(b"IFC"), uploaded_by="ARC-MOD-SHELL")
     app = AppTest.from_file(str(Path(__file__).parents[1] / "app.py"), default_timeout=15)
     app.session_state["project_id"] = source
     app.run()
+    assert any("IFC uploads" in c.value and "ARC-MOD-SHELL" in c.value for c in app.caption)
+    assert not any(".ifc" in u.proto.type for u in app.get("file_uploader"))
     next(b for b in app.button if b.label == "ARC-MOD-SHELL").click().run()
+    uploads = [u for u in app.get("file_uploader") if ".ifc" in u.proto.type]
+    assert len(uploads) == 1 and "IFC" in uploads[0].label
+    assert set(uploads[0].proto.type) == {".ifc", ".dwg", ".dxf"}
+    uploads[0].upload("own.ifc", b"IFC").run()
+    next(b for b in app.button if b.label == "Save ARC WIP").click().run()
 
     def choices():
         assert not app.exception

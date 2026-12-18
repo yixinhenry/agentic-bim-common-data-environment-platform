@@ -7,7 +7,7 @@ model deletion. For installation and a short walkthrough, see the main README.
 
 ## Visualize generation
 
-Use **Project → Project files** to upload a drawing or model. Only ARC roles can upload a DWG or DXF. For example, choose **ARC → ARC-MOD-SHELL** and use **Upload drawing or model**. Choose **Save drawing** to keep a CAD reference in the current role's project context or **Save ARC WIP** for an IFC. Saving selects the file in the viewer. The selector only lists accessible files in the current project.
+Use **Project → Project files** to upload a drawing or model. Only ARC roles can upload a DWG or DXF. For example, choose **ARC → ARC-MOD-SHELL** and use **Upload IFC model or CAD drawing (DWG / DXF)**. Choose **Save drawing** to keep a CAD reference in the current role's project context or **Save ARC WIP** for an IFC. Saving selects the file in the viewer. The selector only lists accessible files in the current project.
 
 The viewer displays saved files and completed study models with **Visualize generation** on or off. This checkbox controls the agent pointers, intermediate geometry and activity list. You can switch it during generation without restarting the job.
 
