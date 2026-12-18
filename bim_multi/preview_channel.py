@@ -141,6 +141,43 @@ class PreviewChannel:
                 )
             return data
 
+    def request_wip_layout(self, prompt, key, load):
+        """Open a derived plan only for a layout request on the selected ARC WIP."""
+        from .domain import CDEState, Identity
+
+        def eligible():
+            return self.allows_model(self.scope[0], "ARC", CDEState.WIP, Identity.ARC)
+
+        if not eligible() or not self._factory:
+            return None
+        tool = self._factory()
+        try:
+            route = tool(
+                "Planner",
+                "route_arc_request",
+                "Classify the request in its original language. Use layout to design "
+                "a separate floor plan by changing room sizes, area distribution, "
+                "partitions, doors or corridor widths, including qualitative requests. "
+                "Use project for questions, measurements, checks, issues, selected "
+                "element operations, edits explicitly targeting the stored IFC or WIP, "
+                "and all other tasks. Do not perform any edits here.",
+                {"request": prompt},
+                {"action": ["project", "layout"]},
+            )
+        finally:
+            tool.close()
+        if route["action"] != "layout":
+            return None
+        scene = load() if self.key != key else None
+        with self._changed:
+            if not eligible() or (scene is None and self.key != key):
+                raise DesignError("The selected model changed. Select the ARC WIP again.")
+            if self.key != key:
+                self.show(key, scene)
+            return self._layout(
+                self.version, "layout", prompt, getattr(tool, "request_count", 0)
+            )
+
     def request(self, prompt):
         """Interpret chat on the Streamlit thread. Only a complete brief can start a job."""
         with self._changed:

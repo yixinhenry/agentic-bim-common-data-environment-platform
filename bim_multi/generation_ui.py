@@ -9,7 +9,7 @@ from . import storage
 from .cad_import.service import save_cad_reference
 from .config import DB_PATH
 from .coordination import read_scene
-from .domain import ProjectRole, role_discipline
+from .domain import CDEState, ProjectRole, role_discipline
 from .live_design import DesignError
 from .preview_channel import PreviewChannel
 
@@ -65,6 +65,35 @@ def toggle(project_id, role):
     )
     channel.set_visible(visible)
     return channel
+
+
+def arc_layout_reference(project_id):
+    record = storage.model_slots(DB_PATH, project_id)[("ARC", CDEState.WIP.value)]
+    path = Path(record["path"])
+    key = f"layout-{record['generation']}-{path.stat().st_mtime_ns}"
+    return key, {"layout_path": path, "original_filename": record["original_filename"]}
+
+
+def wip_layout_message(channel, prompt):
+    """Route the default IFC view without loading floor geometry for ordinary tasks."""
+    from .layout_import import read_ifc_scene
+
+    project_id = channel.scope[0]
+    try:
+        key, ref = arc_layout_reference(project_id)
+
+        def load():
+            return read_ifc_scene(ref["layout_path"], ref["original_filename"])
+
+        answer = channel.request_wip_layout(prompt, key, load)
+        if answer is not None:
+            st.session_state.viewer_model_override = {"project_id": project_id, "layout": key}
+            return "Opening a separate 2D layout. The ARC WIP stays unchanged. " + answer
+    except (DesignError, ValueError) as exc:
+        return str(exc)
+    except (KeyError, OSError, RuntimeError):
+        return "Unable to open a layout from this ARC WIP. Check the file and its space boundaries."
+    return None
 
 
 def show_drawing(channel, url, key, reference=None):

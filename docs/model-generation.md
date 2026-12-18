@@ -31,7 +31,7 @@ Plans are computed on demand. The viewer caches up to six discipline and storey 
 
 ## Floor layout studies
 
-Upload [HK18.dxf](../samples/HK18.dxf) to the project, or upload an IFC with an ARC modeling role using **Project → Project files → Save ARC WIP**. To study the uploaded IFC choose **IFC layout · ARC WIP** in the viewer. The regular IFC view remains available. A new project starts empty.
+Upload [HK18.dxf](../samples/HK18.dxf) to the project, or upload an IFC with an ARC modeling role using **Project → Project files → Save ARC WIP**. In **IFC · ARC · WIP**, describe a layout change in chat. The model routes floor design requests to a separate **IFC layout · ARC WIP** study. You can also select that view directly. Queries and explicit edits to the stored IFC use the regular project workflow. A new project starts empty.
 
 **Structure** toggles the amber overlay. Hiding the overlay keeps all constraints active. **Visualize generation** shows the current tool, intermediate geometry and activity. Leave it off to see the accepted result directly. Blue zones changed in the latest operation. Dashed grey lines indicate previous door positions.
 

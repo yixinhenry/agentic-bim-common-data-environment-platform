@@ -246,6 +246,33 @@ def test_layout_stream_cancel_and_stale_export():
         ch.close()
 
 
+def test_arc_wip_query_does_not_load_a_plan_or_expand_access():
+    from bim_multi.domain import CDEState, ProjectRole
+
+    class ProjectTools(LayoutTools):
+        def __call__(self, agent, tool, instruction, evidence, choices):
+            assert tool == "route_arc_request"
+            self.requests.append(evidence["request"])
+            return {"action": "project"}
+
+    model = ProjectTools()
+    ch = PreviewChannel((7, ProjectRole.ARC_MOD_SHELL.value), tools_factory=lambda: model)
+    prompt = "Report current room areas."
+
+    def unexpected_read():
+        pytest.fail("An ordinary WIP query must not load a layout")
+
+    try:
+        ch.select_models((("ARC", CDEState.SHARED),))
+        assert ch.request_wip_layout(prompt, "layout-a", unexpected_read) is None
+        assert model.requests == []
+        ch.select_models((("ARC", CDEState.WIP),))
+        assert ch.request_wip_layout(prompt, "layout-a", unexpected_read) is None
+        assert model.requests == [prompt] and ch.key is None
+    finally:
+        ch.close()
+
+
 def test_project_viewer_starts_empty_and_never_lists_other_project_files(tmp_path, monkeypatch):
     from streamlit.testing.v1 import AppTest
     from bim_multi import config, generation_ui, projects, storage, viewer_server
@@ -279,6 +306,20 @@ def test_project_viewer_starts_empty_and_never_lists_other_project_files(tmp_pat
 
     assert choices() == ["IFC · ARC · WIP", "IFC layout · ARC WIP · own.ifc"]
     previous = app.session_state["_generation"]
+    # The default upload selection is the ordinary WIP viewer. A layout request
+    # must reach the study without asking the user to switch views manually.
+    assert previous.key is None
+    model = LayoutTools(
+        [call("move_partition", target="E05|E06", offset_m=0.4)],
+        [call("finish", outcome="done")],
+    )
+    monkeypatch.setattr(previous, "_factory", lambda: model)
+    monkeypatch.setattr("bim_multi.layout_import.read_ifc_scene", lambda *args: sample_scene())
+    app.chat_input[-1].set_value("让所有房间的面积平均一点").run()
+    assert not app.exception and model.requests == ["让所有房间的面积平均一点"]
+    assert next(s for s in app.selectbox if s.label == "Drawing or model").index == 1
+    assert wait_for_layout(previous)["state"] == "complete"
+    assert Path(storage.model_slots(db, source)[("ARC", "WIP")]["path"]).read_bytes() == b"IFC"
     projects_menu = next(s for s in app.selectbox if s.key == "project-selector")
     projects_menu.select_index(1 - projects_menu.index).run()
     assert choices() == []

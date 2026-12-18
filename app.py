@@ -714,17 +714,16 @@ def render_viewer(
     choices = model_choices(project_id, project_role)
     drawings = generation_ui.drawings(project_id, project_role)
     if (("ARC", CDEState.WIP),) in choices and identity is Identity.ARC:
-        arc = storage.model_slots(DB_PATH, project_id)[("ARC", CDEState.WIP.value)]
-        path = Path(arc["path"])
-        drawings[f"layout-{path.stat().st_mtime_ns}"] = {
-            "layout_path": path, "original_filename": arc["original_filename"],
-        }
+        layout_key, reference = generation_ui.arc_layout_reference(project_id)
+        drawings[layout_key] = reference
     options = [*choices, *drawings]
     selector_key = f"viewer-models-{project_id}-{project_role.value}"
     override = st.session_state.pop("viewer_model_override", None)
     if override and override["project_id"] == project_id:
         target = tuple((kind, CDEState(state)) for kind, state in override.get("slots", []))
-        if target in choices:
+        if override.get("layout") in drawings:
+            st.session_state[selector_key] = override["layout"]
+        elif target in choices:
             st.session_state[selector_key] = target
     if st.session_state.get(selector_key) not in options:
         shared = [c for c in choices if all(state is CDEState.SHARED for _, state in c)]
@@ -941,6 +940,7 @@ def render_chat(
     project_role: ProjectRole,
     viewer_models: tuple[tuple[str, CDEState], ...],
     channel=None,
+    wip_channel=None,
 ) -> None:
     if channel:
         channel.status = ""
@@ -1011,11 +1011,15 @@ def render_chat(
         if create_wip and ("ARC", CDEState.WIP.value) in storage.model_slots(DB_PATH, project_id):
             st.error("ARC WIP already exists. Use the project model actions to manage it.")
             return
-        if channel and not create_wip:
+        answer = None
+        if wip_channel and not is_selected_element_delete_request(prompt):
+            with st.spinner("Interpreting the ARC request…"):
+                answer = generation_ui.wip_layout_message(wip_channel, prompt)
+        elif channel and not create_wip:
             answer = generation_ui.design_message(channel, prompt)
-            if answer is not None:
-                storage.add_message(DB_PATH, conversation_id, "assistant", answer)
-                st.rerun()
+        if answer is not None:
+            storage.add_message(DB_PATH, conversation_id, "assistant", answer)
+            st.rerun()
         selected_slot = None
         if selection and selection.get("cde_state"):
             selected_slot = (
@@ -1515,7 +1519,11 @@ def main() -> None:
             '<span class="chat-column-marker"></span>',
             unsafe_allow_html=True,
         )
-        render_chat(project_id, project_role, viewer_models, drawing)
+        arc_wip = identity is Identity.ARC and viewer_models == (("ARC", CDEState.WIP),)
+        render_chat(
+            project_id, project_role, viewer_models, drawing,
+            wip_channel=channel if arc_wip else None,
+        )
 
 
 if __name__ == "__main__":
