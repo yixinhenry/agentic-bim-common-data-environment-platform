@@ -116,6 +116,9 @@ class Floor:
     def areas(self, state):
         return {k: self.space(k, state).area for k in self.rooms}
 
+    def balance_groups(self):
+        return self.rows.values()
+
     def solve(self, previous, edit):
         state = previous.copy()
         for key in edit.rooms:

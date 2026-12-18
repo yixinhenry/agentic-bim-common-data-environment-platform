@@ -265,7 +265,7 @@ class PreviewChannel:
         )
 
     def _layout(self, version, command):
-        from .layout import Floor
+        from .layout import Edit, Floor
         from .layout_import import IfcFloor
 
         with self._changed:
@@ -291,12 +291,22 @@ class PreviewChannel:
                 IfcFloor(self._base) if "ifc_floor" in self._base else Floor(self._base)
             )
             old = self._changes[-1]
+            groups = []
+            if command == [Edit("balance")]:
+                # The visibility toggle only changes how many intermediate plans are sent.
+                areas = floor.areas(old)
+                for group in floor.balance_groups():
+                    sizes = [areas[k] for k in group]
+                    if max(sizes) - min(sizes) >= 0.05:
+                        groups.append(tuple(group))
             if command == "undo":
                 if len(self._changes) < 2:
                     return "Nothing to undo."
                 target = self._changes[-2]
             elif command == "reset":
                 target = {}
+            elif groups:
+                target = None  # The live worker solves each connected group in turn.
             else:
                 target = old
                 for edit in command:
@@ -308,7 +318,7 @@ class PreviewChannel:
             self._live = self._new_live("layout", 1, self._base["height"])
             threading.Thread(
                 target=self._edit_floor,
-                args=(stop, floor, command, old, target),
+                args=(stop, floor, command, old, target, groups),
                 daemon=True,
                 name="layout-tools",
             ).start()
@@ -323,12 +333,14 @@ class PreviewChannel:
                 + ". Fixed elements stay in place. The viewer will show the checked plan."
             )
 
-    def _edit_floor(self, stop, floor, command, old, target):
+    def _edit_floor(self, stop, floor, command, old, target, groups):
         from math import ceil
 
         from shapely.geometry import Polygon
 
-        def publish(phase, agent, text, focus, scene=None):
+        from .layout import Edit
+
+        def publish(phase, agent, text, focus, scene=None, *, log=True):
             with self._changed:
                 if self._job is not stop or stop.is_set():
                     return False
@@ -336,14 +348,15 @@ class PreviewChannel:
                 live["phase"] = phase
                 live["agents"].clear()
                 live["agents"][agent] = {"focus": focus, "state": "tool", "text": text}
-                live["events"].append(
-                    {
-                        "id": len(live["events"]) + 1,
-                        "agent": agent,
-                        "state": "tool",
-                        "text": text,
-                    }
-                )
+                if log:
+                    live["events"].append(
+                        {
+                            "id": len(live["events"]) + 1,
+                            "agent": agent,
+                            "state": "tool",
+                            "text": text,
+                        }
+                    )
                 if scene:
                     self._draft = scene
                     self.version += 1
@@ -360,33 +373,44 @@ class PreviewChannel:
                 f"{len(fixed['columns'])} columns · {len(fixed['cores'])} core regions",
                 fixed["cores"][0] if fixed["cores"] else bounds,
             )
-            keys = set(old) | set(target)
-            delta = {k: target.get(k, 0) - old.get(k, 0) for k in keys}
-            # Advance the actual geometry in bounded steps and validate each
-            # intermediate plan. Hidden jobs only need the final solution.
-            steps = (
-                min(12, max(3, ceil(max(map(abs, delta.values()), default=0) / 0.18)))
-                if self._visible
-                else 1
-            )
-            for index in range(1, steps + 1):
+            start = old
+            for number, group in enumerate(groups or [()], 1):
                 if stop.is_set():
                     return
-                state = {k: old.get(k, 0) + delta[k] * index / steps for k in delta}
-                scene = floor.render(state, old)
-                info = scene["layout"]
-                affected = [s for s in info["spaces"] if s["moved"]]
-                current = affected[(index - 1) % len(affected)] if affected else None
-                focus = Polygon(current["shape"]).bounds if current else bounds
-                detail = (
-                    f"{index}/{steps} · {len(affected)} spaces"
-                    if not current
-                    else f"{current['id']} · {current['area']:.1f} m²"
-                )
-                if not publish("Adjusting layout", "Layout", detail, focus, scene):
-                    return
-                if self._visible and index < steps and stop.wait(0.15):
-                    return
+                phase = "Adjusting layout"
+                if group:
+                    phase = f"Adjusting rooms {' / '.join(group)} · {number} of {len(groups)}"
+                    target = floor.solve(start, Edit("balance", group))
+                keys = set(start) | set(target)
+                delta = {k: target.get(k, 0) - start.get(k, 0) for k in keys}
+                distance = max(map(abs, delta.values()), default=0)
+                least, most = (16, 32) if group else (3, 12)
+                steps = min(most, max(least, ceil(distance / 0.18)))
+                if not self._visible:
+                    steps = 1
+                for index in range(1, steps + 1):
+                    if stop.is_set():
+                        return
+                    state = target if index == steps else {
+                        k: start.get(k, 0) + delta[k] * index / steps for k in delta
+                    }
+                    scene = floor.render(state, old)
+                    info = scene["layout"]
+                    affected = [
+                        s for s in info["spaces"]
+                        if s["moved"] and (not group or s["id"] in group)
+                    ]
+                    current = affected[0] if affected else None
+                    focus = Polygon(current["shape"]).bounds if current else bounds
+                    detail = " · ".join(f"{s['id']} {s['area']:.1f} m²" for s in affected[:3])
+                    if not publish(
+                        phase, "Layout", detail or f"{index}/{steps}", focus, scene,
+                        log=not group or index == steps,
+                    ):
+                        return
+                    if self._visible and index < steps and stop.wait(0.05 if group else 0.15):
+                        return
+                start = target
             publish(
                 "Checking openings",
                 "Access",

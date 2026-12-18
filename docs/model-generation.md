@@ -35,10 +35,10 @@ Open **Example · HK18 typical housing floor**. To study a project IFC, use an A
 
 **Structure** toggles the amber overlay. Hiding the overlay keeps all constraints active. **Visualize generation** shows the current tool, intermediate geometry and activity. Leave it off to see the accepted result directly. Blue zones changed in the latest operation. Dashed grey lines indicate previous door positions.
 
-Try these prompts individually in the HK18 study.
+For a one-prompt demo, enable **Visualize generation** and send “Make all rooms more equal in area” or “让所有房间的面积平均一点。” The drawing supplies the structural constraints automatically. Watch each connected group of rooms change in turn. A single “Undo” restores the entire floor.
 
-- “Identify the fixed columns and core.”
-- “Balance flat areas while keeping the core fixed.”
+Other examples for HK18 follow.
+
 - “Enlarge N01 by 4 m².”
 - “Move the N01 door north by 30 cm.”
 - “Widen the east corridor to 2.4 m.”

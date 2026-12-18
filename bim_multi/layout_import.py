@@ -186,6 +186,25 @@ class IfcFloor:
             hall[j] - (self.cores.bounds[j] if not self.cores.is_empty else hall[(j + 2) % 4])
         )
 
+    def partition_pairs(self):
+        return [(i, f) for i, f in self.faces.items() if "Hall" not in f and len(f) == 2]
+
+    def balance_groups(self):
+        # A shared movable partition connects rooms. A corridor or locked wall never does.
+        neighbors = defaultdict(set)
+        for _, (a, b) in self.partition_pairs():
+            neighbors[a].add(b)
+            neighbors[b].add(a)
+        for start in self.rooms:
+            if start not in neighbors:
+                continue
+            group, pending = set(), [start]
+            while pending:
+                room = pending.pop()
+                group.add(room)
+                pending.extend(neighbors.pop(room, set()) - group)
+            yield sorted(group)
+
     def solve(self, old, edit):
         state = old.copy()
         action = edit.action
@@ -228,7 +247,7 @@ class IfcFloor:
                 )
             state[i] = destination - origin
         else:
-            pairs = [(i, f) for i, f in self.faces.items() if "Hall" not in f and len(f) == 2]
+            pairs = self.partition_pairs()
             if action == "balance":
                 # Pairwise relaxation shares available area without crossing a fixed spine.
                 for _ in range(8):

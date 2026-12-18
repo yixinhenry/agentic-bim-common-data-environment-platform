@@ -74,6 +74,38 @@ def test_balancing_shares_area_only_between_neighbors_and_exports_plan():
     assert all(r.RepresentationType == "Curve2D" for r in model.by_type("IfcShapeRepresentation"))
 
 
+def test_single_prompt_balances_groups_live_as_one_edit():
+    base = sample_scene()
+    ch = PreviewChannel((None, "ARC"))
+    ch.show("sample", base)
+    ch.set_visible(True)
+    try:
+        ch.request("让所有房间的面积平均一点。")
+        frames = {}
+        current = ch.snapshot("")
+        while current["live"]["state"] == "running":
+            live = current["live"]
+            if live["phase"].startswith("Adjusting rooms") and "scene" in current:
+                layout = current["scene"]["layout"]
+                changed = frozenset(s["id"] for s in layout["spaces"] if s["moved"])
+                frames.setdefault(changed, set()).add(layout["spread"])
+                assert current["scene"]["structure"] == base["structure"]
+            current = ch.snapshot(str(current["version"]), current["revision"])
+        assert current["live"]["state"] == "complete"
+        assert len(frames) == 2 and all(len(values) > 1 for values in frames.values())
+        completed = ch.source["layout"]
+        assert completed["spread"] < completed["previousSpread"]
+        ch.set_visible(False)
+        ch.request("撤销")
+        current = ch.snapshot("")
+        while current["live"] is None:
+            current = ch.snapshot(str(current["version"]), current["revision"])
+        assert current["live"]["state"] == "complete"
+        assert ch.source["layout"]["spread"] == completed["previousSpread"]
+    finally:
+        ch.close()
+
+
 def test_layout_stream_undo_cancel_and_stale_export():
     ch = PreviewChannel((None, "ARC"))
     ch.show("sample", sample_scene())
@@ -119,7 +151,7 @@ def test_optional_local_ifc_layout():
     state = {}
     aliases = {s["number"]: k for k, s in floor.rooms.items()}
     for phrase in (
-        "均衡房间面积",
+        "让所有房间的面积平均一点。",
         "把房间A和房间I之间的隔墙向东移0.4米",
         "房间C的门向南移动30厘米",
         "加宽走廊30厘米",
