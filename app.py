@@ -8,7 +8,8 @@ from pathlib import Path
 
 import streamlit as st
 
-from bim_multi import generation_ui, projects, storage
+import bim_multi.generation_ui as generation_ui
+from bim_multi import projects, storage
 from bim_multi.agent import availability_message, run_agent
 from bim_multi.cad_import import (
     auto_generate_arc_wip,

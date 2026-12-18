@@ -48,7 +48,8 @@ def _remember_visibility():
 def toggle(project_id, role):
     scope = (project_id, role.value)
     channel = st.session_state.get("_generation")
-    if channel and channel.scope != scope:
+    # Streamlit can keep a session object after its defining module was reloaded.
+    if channel is not None and (not isinstance(channel, PreviewChannel) or channel.scope != scope):
         channel.close()
         channel = None
     if channel is None:

@@ -179,6 +179,30 @@ toggle(1, st.session_state.get("role", ProjectRole.CL_REP))
     assert current.snapshot("")["visualize"] is False
 
 
+def test_reloaded_viewer_replaces_previous_channel_class(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    from bim_multi import generation_ui
+
+    app = AppTest.from_string("""
+from bim_multi.domain import ProjectRole
+from bim_multi.generation_ui import toggle
+toggle(1, ProjectRole.ARC_MOD_SHELL)
+""").run()
+    app.checkbox[0].check().run()
+    old = app.session_state["_generation"]
+
+    class ReloadedChannel(PreviewChannel):
+        pass
+
+    monkeypatch.setattr(generation_ui, "PreviewChannel", ReloadedChannel)
+    app.run()
+    current = app.session_state["_generation"]
+    assert not app.exception and app.checkbox[0].value
+    assert isinstance(current, ReloadedChannel) and current.scope == old.scope
+    assert find_channel(old.token) is None
+    current.close()
+
+
 def test_real_progress_exposes_only_finished_tools_and_cancels_stale_work():
     blocked, release, closed = Event(), Event(), Event()
 
