@@ -18,7 +18,6 @@ class Edit:
     rooms: tuple = ()
     wing: str = ""
     value: float = 0
-    direction: str = ""
 
 
 def _uv(wing, x, y):
@@ -35,16 +34,6 @@ def _rect(wing, u, v, end, far):
     return box(*_xy(wing, u, v), *_xy(wing, end, far))
 
 
-def _direction(wing, direction):
-    if not direction:
-        return 1
-    if (wing in "NS") != (direction in "NS"):
-        raise ValueError(
-            f"Choose {'north or south' if wing in 'NS' else 'east or west'} along this wall."
-        )
-    return 1 if wing == direction else -1
-
-
 def _walls(scene):
     return union_all([Polygon(p[0], p[1:]) for p in scene["walls"]])
 
@@ -58,7 +47,7 @@ class Floor:
     def __init__(self, scene):
         if not scene.get("automatic"):
             raise ValueError(
-                "This drawing needs mapped room boundaries and entrance IDs. Open the HK18 example for layout editing."
+                "This drawing needs mapped room boundaries and entrance IDs."
             )
         self.source = scene
         self.rows = defaultdict(list)
@@ -116,81 +105,49 @@ class Floor:
     def areas(self, state):
         return {k: self.space(k, state).area for k in self.rooms}
 
-    def balance_groups(self):
-        return self.rows.values()
+    def controls(self, state):
+        """Measure the current partition travel and the axis of each entrance."""
+        walls, doors, corridors = {}, {}, {}
+        for (wing, _), row in self.rows.items():
+            axis = "N" if wing in "NS" else "E"
+            corridors[wing] = round(self.clear + state.get(wing, 0), 3)
+            for key in row:
+                doors[key] = axis
+            ordered = row if wing in "NE" else row[::-1]
+            for a, b in zip(ordered, ordered[1:]):
+                def spare(k):
+                    l, r, *_ = self._values(k, state)
+                    start, end = self.rooms[k][:2]
+                    return r - l - max(4.2, 0.67 * (end - start))
+
+                length = self.trim - self._values(a, state)[2]
+                walls[a, b] = (axis, length, -spare(a), spare(b))
+        return walls, doors, corridors
 
     def solve(self, previous, edit):
         state = previous.copy()
-        for key in edit.rooms:
-            if key not in self.rooms:
-                raise ValueError(f"Unknown flat {key}. Use a label such as N01 or E05.")
-        action = edit.action
-        if action == "corridor" or action == "widen":
+        if edit.action == "corridor":
             for wing in edit.wing or "NESW":
-                change = (
-                    edit.value - self.clear
-                    if action == "corridor"
-                    else state.get(wing, 0) + edit.value
-                )
+                change = state.get(wing, 0) + edit.value
                 if not 1.5 <= round(self.clear + change, 5) <= 2.9:
                     raise ValueError("This study supports clear corridor widths of 1.50–2.90 m.")
                 state[wing] = change
-        elif action == "balance":
-            areas = self.areas(state)
-            for (wing, side), row in self.rows.items():
-                if edit.wing and wing != edit.wing:
-                    continue
-                group = [k for k in row if not edit.rooms or k in edit.rooms]
-                if len(group) < 2:
-                    continue
-                if row.index(group[-1]) - row.index(group[0]) + 1 != len(group):
-                    raise ValueError("Select adjacent flats on one side of the corridor.")
-                if max(areas[k] for k in group) - min(areas[k] for k in group) < 0.05:
-                    continue
-                target = sum(areas[k] for k in group) / len(group)
-                shift = 0
-                for k in group[:-1]:
-                    depth = self.trim - self._values(k, state)[2]
-                    shift += (target - areas[k]) / depth
-                    seam = ((wing, side), self.rooms[k][1])
-                    state[seam] = state.get(seam, 0) + shift
-        else:
-            if not edit.rooms:
-                raise ValueError("Specify a flat, for example N01.")
+        elif edit.action in ("door", "wall"):
+            if not edit.rooms or any(k not in self.rooms for k in edit.rooms):
+                raise ValueError("Select an existing flat.")
             key = edit.rooms[0]
-            a, b, _, _, _, width, name = self.rooms[key]
-            wing, side = name
-            row = self.rows[name]
-            i = row.index(key)
-            l, r, v, d, p = self._values(key, state)
-            if action == "door":
-                offset = edit.value * _direction(wing, edit.direction)
-                if not edit.direction:
-                    offset = copysign(min(abs(offset), abs((l + r) / 2 - d)), (l + r) / 2 - d)
+            name = self.rooms[key][-1]
+            offset = edit.value if name[0] in "NE" else -edit.value
+            if edit.action == "door":
                 state[key] = state.get(key, 0) + offset
             else:
-                if len(edit.rooms) > 1:
-                    neighbor = edit.rooms[1]
-                    if neighbor not in row or abs(i - row.index(neighbor)) != 1:
-                        raise ValueError("The two flats do not share a movable partition.")
-                    right = row.index(neighbor) > i
-                else:
-                    right = i == 0 or (
-                        i < len(row) - 1
-                        and self.space(row[i + 1], state).area >= self.space(row[i - 1], state).area
-                    )
-                seam = (name, b if right else a)
-                if action == "wall":
-                    offset = edit.value * _direction(wing, edit.direction)
-                else:
-                    current = self.space(key, state).area
-                    delta = {
-                        "area": edit.value - current,
-                        "add": edit.value,
-                        "percent": current * edit.value / 100,
-                    }[action]
-                    offset = delta / (self.trim - v) * (1 if right else -1)
+                if len(edit.rooms) != 2 or tuple(edit.rooms) not in self.controls(previous)[0]:
+                    raise ValueError("Select a shared editable wall.")
+                a, b = self.rooms[key][:2]
+                seam = (name, b if name[0] in "NE" else a)
                 state[seam] = state.get(seam, 0) + offset
+        else:
+            raise ValueError("Unknown layout operation.")
         if all(abs(state[k] - previous.get(k, 0)) < 1e-5 for k in state):
             raise ValueError("No change needed or possible within the selected adjoining flats.")
         for name in self.rows:

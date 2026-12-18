@@ -711,9 +711,7 @@ def render_viewer(
         drawings[f"layout-{path.stat().st_mtime_ns}"] = {
             "layout_path": path, "original_filename": arc["original_filename"],
         }
-    if identity is Identity.ARC:
-        drawings.update(generation_ui.local_layouts())
-    options = [*choices, *drawings, "sample"]
+    options = [*choices, *drawings]
     selector_key = f"viewer-models-{project_id}-{project_role.value}"
     override = st.session_state.pop("viewer_model_override", None)
     if override and override["project_id"] == project_id:
@@ -727,12 +725,8 @@ def render_viewer(
         )
 
     def file_label(item):
-        if item == "sample":
-            return "Example · HK18 typical housing floor"
         if item in drawings:
             record = drawings[item]
-            if record.get("example"):
-                return f"IFC layout · {record['original_filename']}"
             if "layout_path" in record:
                 return f"IFC layout · ARC WIP · {record['original_filename']}"
             return f"CAD · {record['original_filename']} · {item[:6]}"
@@ -745,7 +739,9 @@ def render_viewer(
     )
     channel.select_models(selected if isinstance(selected, tuple) else ())
     if selected is None:
-        st.info("Select the HK18 example above or open Project to manage files.")
+        if channel.key is not None:
+            channel.show(None, None)
+        st.info("Select a drawing or model." if options else "No files available. Open Project to manage files.")
         return ()
     if isinstance(selected, str):
         generation_ui.show_drawing(channel, viewer_url(str(DB_PATH)), selected, drawings.get(selected))
@@ -996,7 +992,7 @@ def render_chat(
         messages = storage.list_messages(DB_PATH, conversation_id)
         selection = storage.get_selection(DB_PATH, project_id, identity) if viewer_models else None
         cad_reference = None
-        if channel and channel.key not in (None, "sample") and not channel.key.startswith("layout-"):
+        if channel and channel.key is not None and not channel.key.startswith("layout-"):
             cad_reference = storage.get_cad_reference(DB_PATH, project_id, channel.key)
         # The established WIP compiler remains available to ARC modelers on explicit
         # project requests. Merely opening a reference must never replace WIP.
@@ -1482,16 +1478,11 @@ def main() -> None:
     project_id = render_project_menu()
     project_role = render_sidebar(project_id)
     if project_id is None:
-        heading, control = st.columns([5, 1], vertical_alignment="center")
-        heading.title("Agentic BIM Common Data Environment Platform")
-        with control:
-            channel = generation_ui.toggle(None, project_role)
-        workspace, chat = st.columns([2.15, 1], gap="medium")
-        with workspace:
-            sample, reference = generation_ui.local_example()
-            generation_ui.show_drawing(channel, viewer_url(str(DB_PATH)), sample, reference)
-        with chat:
-            generation_ui.standalone_chat(channel)
+        channel = st.session_state.pop("_generation", None)
+        if channel:
+            channel.close()
+        st.title("Agentic BIM Common Data Environment Platform")
+        st.info("Create or select a project to open drawings and models.")
         return
     identity = ROLE_PROFILES[project_role].identity
     project = storage.get_project(DB_PATH, project_id)

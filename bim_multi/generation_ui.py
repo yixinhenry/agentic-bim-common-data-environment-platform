@@ -7,8 +7,8 @@ import streamlit as st
 
 from . import storage
 from .cad_import.service import save_cad_reference
-from .config import DATA_DIR, DB_PATH
-from .coordination import read_scene, sample_scene
+from .config import DB_PATH
+from .coordination import read_scene
 from .domain import ProjectRole, role_discipline
 from .live_design import DesignError
 from .preview_channel import PreviewChannel
@@ -67,59 +67,19 @@ def toggle(project_id, role):
     return channel
 
 
-def local_layouts():
-    """Optional local demonstration floors. These files stay outside the repository."""
-    paths = sorted((DATA_DIR / "layout_examples").glob("*.ifc"))
-    choices = {}
-    for path in paths:
-        choices[
-            "layout-"
-            + sha256((path.name + str(path.stat().st_mtime_ns)).encode()).hexdigest()[
-                :16
-            ]
-        ] = {
-            "layout_path": path,
-            "original_filename": path.name,
-            "example": True,
-        }
-    return choices
-
-
-def local_example():
-    choices = {"sample": None, **local_layouts()}
-    if len(choices) == 1:
-        return "sample", None
-    selected = st.selectbox(
-        "Drawing or model",
-        list(choices),
-        format_func=lambda k: (
-            "Example · HK18 typical housing floor"
-            if k == "sample"
-            else "IFC layout · " + choices[k]["original_filename"]
-        ),
-        label_visibility="collapsed",
-        key="local-floor",
-    )
-    return selected, choices[selected]
-
-
 def show_drawing(channel, url, key, reference=None):
     if key != channel.key:
         try:
-            if key == "sample":
-                scene = sample_scene()
-            elif reference and "layout_path" in reference:
+            if not _can_open_drawing(channel.scope) or not reference:
+                raise ValueError("Drawing is unavailable for this role.")
+            if "layout_path" in reference:
                 from .layout_import import read_ifc_scene
 
                 scene = read_ifc_scene(
                     reference["layout_path"], reference["original_filename"]
                 )
             else:
-                if (
-                    not _can_open_drawing(channel.scope)
-                    or not reference
-                    or key != reference["id"]
-                ):
+                if key != reference["id"]:
                     raise ValueError("Drawing is unavailable for this role.")
                 scene = read_scene(
                     Path(reference["dxf_path"]),
@@ -145,27 +105,3 @@ def design_message(channel, prompt):
         return channel.request(prompt)
     except (DesignError, ValueError) as exc:
         return str(exc)
-
-
-def standalone_chat(channel):
-    st.subheader("Design chat")
-    history = st.session_state.setdefault("_standalone_design", [])
-    with st.container(height=490, border=True):
-        for role, message in history:
-            with st.chat_message(role):
-                st.markdown(message)
-    message = st.chat_input(
-        "Adjust a room, move a door or describe a building", key="standalone_design"
-    )
-    if message:
-        answer = design_message(channel, message)
-        history.extend(
-            [
-                ("user", message),
-                (
-                    "assistant",
-                    answer or "Create a project to use the general project chat.",
-                ),
-            ]
-        )
-        st.rerun()

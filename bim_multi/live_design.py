@@ -5,6 +5,7 @@ import math
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from threading import Lock
+from urllib.parse import urlparse
 
 from . import config
 from .coordination import (
@@ -35,17 +36,48 @@ class DesignError(Exception):
 
 
 class ModelTools:
-    """Only numeric summaries and predefined choices go to the model."""
+    """Send scoped measurements and explicit function schemas to the model."""
 
     def __init__(self):
         from openai import OpenAI
 
+        self.request_count = 0
         self.client = OpenAI(
             api_key=config.API_KEY, base_url=config.BASE_URL, timeout=60, max_retries=0
         )
 
     def close(self):
         self.client.close()
+
+    def call_tools(self, agent, messages, functions):
+        layout = agent == "Layout"
+        tokens = {"Layout": 6000, "Layout review": 800}.get(agent, 350)
+        options = {}
+        if layout and urlparse(config.BASE_URL).hostname == "api.deepseek.com":
+            options["extra_body"] = {"thinking": {"type": "enabled"}}
+            options["timeout"] = 120
+        self.request_count += 1
+        try:
+            reply = self.client.chat.completions.create(
+                model=config.MODEL_NAME,
+                messages=messages,
+                temperature=config.TEMPERATURE,
+                tools=[{"type": "function", "function": f} for f in functions],
+                tool_choice="auto",
+                max_tokens=tokens,
+                **options,
+            )
+        except Exception as exc:
+            code = getattr(exc, "status_code", None)
+            detail = (
+                f"HTTP {code}"
+                if isinstance(code, int)
+                else "connection error or timeout"
+            )
+            raise DesignError(
+                f"{agent} model request failed ({detail}). Check the model configuration."
+            ) from exc
+        return reply.choices[0].message.tool_calls if reply.choices else None
 
     def __call__(self, agent, tool, instruction, evidence, choices):
         fields = {
@@ -71,26 +103,7 @@ class ModelTools:
             {"role": "user", "content": json.dumps(evidence, separators=(",", ":"))},
         ]
         for attempt in range(2):
-            try:
-                reply = self.client.chat.completions.create(
-                    model=config.MODEL_NAME,
-                    messages=messages,
-                    temperature=config.TEMPERATURE,
-                    tools=[{"type": "function", "function": function}],
-                    tool_choice="auto",
-                    max_tokens=350,
-                )
-            except Exception as exc:
-                code = getattr(exc, "status_code", None)
-                detail = (
-                    f"HTTP {code}"
-                    if isinstance(code, int)
-                    else "connection error or timeout"
-                )
-                raise DesignError(
-                    f"{agent} model request failed ({detail}). Check the model configuration."
-                ) from exc
-            calls = reply.choices[0].message.tool_calls if reply.choices else None
+            calls = self.call_tools(agent, messages, [function])
             if calls and len(calls) == 1 and calls[0].function.name == tool:
                 try:
                     args = json.loads(calls[0].function.arguments)

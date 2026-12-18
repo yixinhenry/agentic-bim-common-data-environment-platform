@@ -1,4 +1,6 @@
 import json
+import os
+from types import SimpleNamespace
 from pathlib import Path
 
 import ezdxf
@@ -7,8 +9,8 @@ import pytest
 from shapely.geometry import box
 
 from bim_multi.coordination import read_scene, sample_scene
-from bim_multi.layout import Floor, _walls
-from bim_multi.layout_commands import parse_layout
+from bim_multi.layout import Edit, Floor, _walls
+from bim_multi.live_design import DesignError
 from bim_multi.layout_ifc import handoff
 from bim_multi.layout_import import IfcFloor, read_ifc_scene
 from bim_multi.preview_channel import PreviewChannel
@@ -40,10 +42,14 @@ def test_hk18_movable_geometry_and_fixed_regions():
     assert fixed["demo"] and len(fixed["columns"]) == 4 and fixed["lifts"] == 2
     floor = Floor(base)
     state = {}
-    for edit in parse_layout("给 N01 增加 5 平方米，门向北移动 30 厘米，东翼走道加宽到2.4米"):
+    for edit in (
+        Edit("wall", ("N01", "N02"), value=0.5),
+        Edit("door", ("N01",), value=0.3),
+        Edit("corridor", wing="E", value=0.5),
+    ):
         state = floor.solve(state, edit)
     result = floor.render(state, {})
-    assert floor.areas(state)["N01"] == pytest.approx(floor.areas({})["N01"] + 5)
+    assert floor.areas(state)["N01"] == pytest.approx(floor.areas({})["N01"] + 0.5 * (floor.trim - floor.entrance))
     assert result["points"]["N01"][1] == pytest.approx(base["points"]["N01"][1] + 0.3)
     assert result["layout"]["corridors"][1]["width"] == 2.4
     assert (
@@ -53,16 +59,17 @@ def test_hk18_movable_geometry_and_fixed_regions():
     assert result["slab"] == base["slab"]
     assert "layout" not in base
     with pytest.raises(ValueError):
-        parse_layout("把核心筒向东移动1米")
+        floor.solve(state, Edit("wall", ("N01", "E05"), value=1))
     with pytest.raises(ValueError):
-        floor.solve(state, parse_layout("Enlarge N01 by 200 m²")[0])
+        floor.solve(state, Edit("wall", ("N01", "N02"), value=10))
 
 
-def test_balancing_shares_area_only_between_neighbors_and_exports_plan():
+def test_shared_wall_redistributes_area_and_exports_plan():
     floor = Floor(sample_scene())
-    state = floor.solve({}, parse_layout("让所有房间面积平均一点")[0])
+    state = floor.solve({}, Edit("wall", ("E05", "E06"), value=0.3))
     areas = floor.areas(state)
-    assert areas["E05"] == pytest.approx(areas["E07"])
+    assert areas["E05"] > floor.areas({})["E05"]
+    assert areas["E07"] == floor.areas({})["E07"]
     assert sum(areas.values()) == pytest.approx(sum(floor.areas({}).values()))
     result = floor.render(state, {})
     data = json.loads(handoff(result, "json"))
@@ -74,89 +81,21 @@ def test_balancing_shares_area_only_between_neighbors_and_exports_plan():
     assert all(r.RepresentationType == "Curve2D" for r in model.by_type("IfcShapeRepresentation"))
 
 
-def test_single_prompt_balances_groups_live_as_one_edit():
-    base = sample_scene()
-    ch = PreviewChannel((None, "ARC"))
-    ch.show("sample", base)
-    ch.set_visible(True)
-    try:
-        ch.request("让所有房间的面积平均一点。")
-        frames = {}
-        current = ch.snapshot("")
-        while current["live"]["state"] == "running":
-            live = current["live"]
-            if live["phase"].startswith("Adjusting rooms") and "scene" in current:
-                layout = current["scene"]["layout"]
-                changed = frozenset(s["id"] for s in layout["spaces"] if s["moved"])
-                frames.setdefault(changed, set()).add(layout["spread"])
-                assert current["scene"]["structure"] == base["structure"]
-            current = ch.snapshot(str(current["version"]), current["revision"])
-        assert current["live"]["state"] == "complete"
-        assert len(frames) == 2 and all(len(values) > 1 for values in frames.values())
-        completed = ch.source["layout"]
-        assert completed["spread"] < completed["previousSpread"]
-        ch.set_visible(False)
-        ch.request("撤销")
-        current = ch.snapshot("")
-        while current["live"] is None:
-            current = ch.snapshot(str(current["version"]), current["revision"])
-        assert current["live"]["state"] == "complete"
-        assert ch.source["layout"]["spread"] == completed["previousSpread"]
-    finally:
-        ch.close()
-
-
-def test_layout_stream_undo_cancel_and_stale_export():
-    ch = PreviewChannel((None, "ARC"))
-    ch.show("sample", sample_scene())
-    ch.set_visible(True)
-    ch.request("Move the N01 door north by 0.4 m")
-    pending = ch.snapshot("")
-    while pending["live"]["state"] == "running" and not pending.get("scene", {}).get("layout"):
-        pending = ch.snapshot(str(pending["version"]), pending["revision"])
-    assert pending["live"]["state"] == "running"
-    assert pending["live"]["events"]
-    ch.cancel(ch.version)
-    assert "layout" not in ch.source
-    ch.set_visible(False)
-    for request in ("Enlarge N01 by 4 m²", "undo"):
-        ch.request(request)
-        current = ch.snapshot("")
-        while current["live"] is None:
-            current = ch.snapshot(str(current["version"]), current["revision"])
-        assert current["live"]["state"] == "complete"
-    assert ch.source["points"]["N01"] == sample_scene()["points"]["N01"]
-    with pytest.raises(ValueError):
-        ch.export(pending["version"], "plan")
-    ch.close()
-
-
-def test_layout_unknown_paraphrase_uses_constrained_tool():
-    def choose(agent, tool, instruction, evidence, choices):
-        assert tool == "layout_intent" and evidence["flat_ids"] == ("N01",)
-        return {"action": "grow"}
-
-    assert parse_layout("Make N01 a bit more generous", choose)[0].value == 5
-    assert parse_layout("Show the MEP plan for the second floor") is None
-
-
 def test_optional_local_ifc_layout():
     # Optional local integration fixture, never distributed with the public project.
-    path = Path(__file__).parents[1] / "data/layout_examples/Experiment-3.ifc"
+    path = Path(os.environ.get("BIM_TEST_LAYOUT_IFC", ""))
     if not path.is_file():
         pytest.skip("Local IFC example absent")
     src = read_ifc_scene(path, "demo")
     floor = IfcFloor(src)
     assert len(src["structure"]["columns"]) == 22 and len(floor.locks) == 19
     state = {}
-    aliases = {s["number"]: k for k, s in floor.rooms.items()}
-    for phrase in (
-        "让所有房间的面积平均一点。",
-        "把房间A和房间I之间的隔墙向东移0.4米",
-        "房间C的门向南移动30厘米",
-        "加宽走廊30厘米",
+    for edit in (
+        Edit("wall", ("A", "I"), value=-2.75),
+        Edit("door", ("C",), value=-0.3),
+        Edit("corridor", value=0.3),
     ):
-        state = floor.solve(state, parse_layout(phrase, aliases=aliases)[0])
+        state = floor.solve(state, edit)
     study = floor.render(state, {})
     assert study["layout"]["spread"] < src["layout"]["spread"]
     assert study["layout"]["missing"] == ["AAAAA", "D", "I"]
@@ -166,3 +105,178 @@ def test_optional_local_ifc_layout():
     assert {d.GlobalId for d in model.by_type("IfcDoor")} == {
         d["sourceGuid"] for d in floor.doors.values()
     }
+
+
+def call(name, **args):
+    return SimpleNamespace(function=SimpleNamespace(name=name, arguments=json.dumps(args)))
+
+
+class LayoutTools:
+    def __init__(self, *turns):
+        self.turns = iter(turns)
+        self.observations = []
+        self.requests = []
+
+    def __call__(self, agent, tool, instruction, evidence, choices):
+        assert agent == "Planner" and "layout" in choices["action"]
+        self.requests.append(evidence["request"])
+        return {"action": "layout", "height_m": "unspecified", "storeys": "unspecified"}
+
+    def call_tools(self, agent, messages, functions):
+        assert agent in ("Layout", "Layout review")
+        assert {f["name"] for f in functions} == {
+            "move_partition", "move_door", "change_corridor", "finish"
+        }
+        self.observations.append(json.loads(messages[-1]["content"]))
+        result = next(self.turns)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def close(self):
+        pass
+
+
+def wait_for_layout(channel):
+    current = channel.snapshot("")
+    while not current.get("live") or current["live"]["state"] == "running":
+        assert current.get("live") or current["status"] == "Generating…"
+        current.update(channel.snapshot(str(current["version"]), current["revision"]))
+    return current["live"]
+
+
+@pytest.mark.parametrize("cm", [31, 54])
+def test_same_prompt_applies_only_model_offsets_and_reviews_actual_geometry(cm):
+    prompt = "让所有房间的面积平均一点。"
+    model = LayoutTools(
+        [call("move_partition", target="E05|E06", offset_m=cm / 100)],
+        [call("finish", outcome="done")],
+    )
+    base = sample_scene()
+    ch = PreviewChannel((None, "ARC"), tools_factory=lambda: model)
+    ch.show("plan", base)
+    ch.set_visible(cm == 31)
+    try:
+        ch.request(prompt)
+        live = wait_for_layout(ch)
+        assert live["state"] == "complete", live["phase"]
+        assert live["layoutRequests"] == 2 and model.requests == [prompt]
+        first, review = model.observations
+        assert first["request"] == prompt and first["tool_results"] == []
+        assert review["tool_results"][0]["accepted"]
+        assert review["current"]["area_m2"]["E05"] == pytest.approx(
+            first["current"]["area_m2"]["E05"] + 6.45 * cm / 100, abs=0.001
+        )
+        assert {s["id"] for s in ch.source["layout"]["spaces"] if s["moved"]} == {"E05", "E06"}
+        assert ch.source["structure"] == base["structure"]
+        ch.set_visible(False)
+        ch.request("撤销")
+        assert wait_for_layout(ch)["state"] == "complete"
+        assert model.requests == [prompt]
+        assert {s["id"]: s["area"] for s in ch.source["layout"]["spaces"]} == first["current"]["area_m2"]
+    finally:
+        ch.close()
+
+
+def test_model_receives_rejections_and_can_revise_before_committing():
+    model = LayoutTools(
+        [call("move_partition", target="N01|N02", offset_m=50)],
+        [call("move_door", target="N01", offset_m=0.2),
+         call("change_corridor", target="E", offset_m=0.15)],
+        [call("finish", outcome="done")],
+    )
+    ch = PreviewChannel((None, "ARC"), tools_factory=lambda: model)
+    base = sample_scene()
+    ch.show("plan", base)
+    try:
+        ch.request("Move the entrance and widen the east corridor.")
+        assert wait_for_layout(ch)["state"] == "complete"
+        assert "rejected" in model.observations[1]["tool_results"][0]
+        assert model.observations[1]["current"] == model.observations[0]["current"]
+        assert ch.source["points"]["N01"][1] == pytest.approx(base["points"]["N01"][1] + 0.2)
+        assert model.observations[2]["current"]["corridor_width_m"]["E"] == 2.05
+        ch.request("undo")
+        assert wait_for_layout(ch)["state"] == "complete"
+        assert ch.source["points"]["N01"] == base["points"]["N01"]
+    finally:
+        ch.close()
+
+
+def test_no_local_layout_fallback_on_missing_key_or_interrupted_model(monkeypatch):
+    from bim_multi import config
+
+    monkeypatch.setattr(config, "API_KEY", "")
+    prompt = "让所有房间的面积平均一点。"
+    base = sample_scene()
+    ch = PreviewChannel((None, "ARC"))
+    ch.show("plan", base)
+    assert "API_KEY" in ch.request(prompt)
+    assert ch.source is base
+    ch.close()
+    model = LayoutTools(
+        [call("move_partition", target="E05|E06", offset_m=0.5)],
+        DesignError("Model unavailable"),
+    )
+    ch = PreviewChannel((None, "ARC"), tools_factory=lambda: model)
+    ch.show("plan", base)
+    ch.set_visible(True)
+    ch.request(prompt)
+    assert wait_for_layout(ch)["state"] == "failed"
+    assert ch.source is base and ch.snapshot("")["scene"] is base
+    ch.close()
+
+
+def test_layout_stream_cancel_and_stale_export():
+    model = LayoutTools([call("move_door", target="N01", offset_m=0.4)])
+    ch = PreviewChannel((None, "ARC"), tools_factory=lambda: model)
+    ch.show("plan", sample_scene())
+    ch.set_visible(True)
+    try:
+        ch.request("Move the N01 door north by 0.4 m")
+        pending = ch.snapshot("")
+        while pending["live"]["state"] == "running" and not pending["scene"].get("layout"):
+            pending.update(ch.snapshot(str(pending["version"]), pending["revision"]))
+        assert pending["live"]["state"] == "running"
+        assert pending["live"]["events"] and pending["scene"]["layout"]
+        ch.cancel(ch.version)
+        assert "layout" not in ch.source
+        with pytest.raises(ValueError):
+            ch.export(pending["version"], "plan")
+    finally:
+        ch.close()
+
+
+def test_project_viewer_starts_empty_and_never_lists_other_project_files(tmp_path, monkeypatch):
+    from io import BytesIO
+
+    from streamlit.testing.v1 import AppTest
+    from bim_multi import config, generation_ui, projects, storage, viewer_server
+
+    db = tmp_path / "projects.db"
+    monkeypatch.setattr(config, "DB_PATH", db)
+    monkeypatch.setattr(config, "PROJECTS_DIR", tmp_path / "projects")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(generation_ui, "DB_PATH", db)
+    monkeypatch.setattr(viewer_server, "start_viewer_server", lambda _: "http://localhost")
+    storage.init_db(db)
+    (tmp_path / "layout_examples").mkdir()
+    (tmp_path / "layout_examples" / "unrelated.ifc").touch()
+    projects.create(db, config.PROJECTS_DIR, "New project")
+    source = projects.create(db, config.PROJECTS_DIR, "Uploaded project")
+    projects.save_upload(db, source, "ARC", "own.ifc", BytesIO(b"IFC"), uploaded_by="ARC-MOD-SHELL")
+    app = AppTest.from_file(str(Path(__file__).parents[1] / "app.py"), default_timeout=15)
+    app.session_state["project_id"] = source
+    app.run()
+    next(b for b in app.button if b.label == "ARC-MOD-SHELL").click().run()
+
+    def choices():
+        assert not app.exception
+        return next(s for s in app.selectbox if s.label == "Drawing or model").options
+
+    assert choices() == ["IFC · ARC · WIP", "IFC layout · ARC WIP · own.ifc"]
+    previous = app.session_state["_generation"]
+    projects_menu = next(s for s in app.selectbox if s.key == "project-selector")
+    projects_menu.select_index(1 - projects_menu.index).run()
+    assert choices() == []
+    assert previous._closed and app.session_state["_generation"].source is None
+    app.session_state["_generation"].close()

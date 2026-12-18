@@ -74,7 +74,7 @@ def interpret(prompt, previous, choose):
         else []
     )
     options = {
-        "action": ["arc", "mep", "continue", "stop", "status", "other", *views],
+        "action": ["arc", "mep", "layout", "continue", "stop", "status", "other", *views],
         "storeys": floors,
         "height_m": heights,
     }
@@ -82,7 +82,10 @@ def interpret(prompt, previous, choose):
         "Planner",
         "interpret_design",
         "Understand the user's request in any language. arc = turn a floor plan into a "
-        "3D building. mep = design services then build the 3D model. continue = answer a "
+        "3D building. mep = design services then build the 3D model. layout = edit the "
+        "current 2D plan, including qualitative requests about room sizes, area distribution, "
+        "partitions, doors or corridor widths. For layout use unspecified for both numbers. "
+        "continue = answer a "
         "clarification or revise this study. stop/status apply to this live design. "
         "To only switch views, use a show action if available, with storeys set to "
         "the requested level number or unspecified. 'both' means federated. "
@@ -99,7 +102,7 @@ def interpret(prompt, previous, choose):
         _, dimension, layer = action.split("_")
         level = args["storeys"]
         return View(dimension, layer, int(level) if level.isdigit() else None)
-    if action in ("other", "status", "stop"):
+    if action in ("other", "status", "stop", "layout"):
         return action
     if action == "continue":
         if not previous:

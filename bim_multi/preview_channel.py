@@ -164,28 +164,9 @@ class PreviewChannel:
                     if layout
                     else "Generation stopped. The partial model is still visible."
                 )
-        from .layout_commands import parse_layout
+        from .layout_commands import layout_control
 
-        def choose(*args):
-            self.status = "Layout · Interpreting the request"
-            tool = self._factory()
-            try:
-                return tool(*args)
-            finally:
-                tool.close()
-                self.status = ""
-
-        aliases = {
-            str(v["number"]): k
-            for k, v in self.source.get("ifc_floor", {}).get("spaces", {}).items()
-            if v["role"] == "room"
-        }
-        command = parse_layout(
-            prompt,
-            choose if self._factory else None,
-            editing=len(self._changes) > 1,
-            aliases=aliases,
-        )
+        command = layout_control(prompt)
         if command:
             return self._layout(version, command)
         if not self._factory:
@@ -202,6 +183,8 @@ class PreviewChannel:
         with self._changed:
             if self._closed or version != self.version:
                 raise DesignError("The drawing changed. Please send the request again.")
+            if answer == "layout":
+                return self._layout(version, answer, prompt, getattr(tool, "request_count", 0))
             if isinstance(answer, View):
                 if not self._live or self._live["state"] != "complete":
                     return "The requested model is not ready."
@@ -264,8 +247,8 @@ class PreviewChannel:
             step=None,
         )
 
-    def _layout(self, version, command):
-        from .layout import Edit, Floor
+    def _layout(self, version, command, prompt=None, intent_requests=0):
+        from .layout import Floor
         from .layout_import import IfcFloor
 
         with self._changed:
@@ -291,131 +274,133 @@ class PreviewChannel:
                 IfcFloor(self._base) if "ifc_floor" in self._base else Floor(self._base)
             )
             old = self._changes[-1]
-            groups = []
-            if command == [Edit("balance")]:
-                # The visibility toggle only changes how many intermediate plans are sent.
-                areas = floor.areas(old)
-                for group in floor.balance_groups():
-                    sizes = [areas[k] for k in group]
-                    if max(sizes) - min(sizes) >= 0.05:
-                        groups.append(tuple(group))
-            if command == "undo":
-                if len(self._changes) < 2:
-                    return "Nothing to undo."
-                target = self._changes[-2]
-            elif command == "reset":
-                target = {}
-            elif groups:
-                target = None  # The live worker solves each connected group in turn.
-            else:
-                target = old
-                for edit in command:
-                    target = floor.solve(target, edit)
-            # Keep only the accepted floor as the basis for subsequent edits.
+            if command == "undo" and len(self._changes) < 2:
+                return "Nothing to undo."
             self._discard()
             self._brief = None
             stop = self._job = threading.Event()
             self._live = self._new_live("layout", 1, self._base["height"])
+            self._live["intentRequests"] = intent_requests
+            target = self._changes[-2] if command == "undo" else {}
             threading.Thread(
                 target=self._edit_floor,
-                args=(stop, floor, command, old, target, groups),
+                args=(stop, floor, command, old, target, prompt),
                 daemon=True,
                 name="layout-tools",
             ).start()
-            labels = (
-                ", ".join(dict.fromkeys(k for e in command for k in e.rooms))
-                if isinstance(command, list)
-                else ""
-            )
-            return (
-                "Updating "
-                + (labels or "the typical floor")
-                + ". Fixed elements stay in place. The viewer will show the checked plan."
-            )
+            if prompt:
+                detail = " Follow tool calls in Activity." if self._visible else ""
+                return f"{config.MODEL_NAME} is reviewing the plan." + detail
+            return "Restoring the floor layout."
 
-    def _edit_floor(self, stop, floor, command, old, target, groups):
+    def _edit_floor(self, stop, floor, command, old, target, prompt):
         from math import ceil
 
         from shapely.geometry import Polygon
 
-        from .layout import Edit
+        from .layout_commands import MAX_TURNS, decode_edit, plan_turn
 
-        def publish(phase, agent, text, focus, scene=None, *, log=True):
+        def publish(phase, agent, text, focus=None, scene=None, *, state="tool", log=True):
             with self._changed:
                 if self._job is not stop or stop.is_set():
-                    return False
+                    raise DesignError("Layout edit stopped.")
                 live = self._live
                 live["phase"] = phase
-                live["agents"].clear()
-                live["agents"][agent] = {"focus": focus, "state": "tool", "text": text}
+                if state == "model":
+                    live["layoutRequests"] = live.get("layoutRequests", 0) + 1
+                live["agents"] = {agent: {"focus": focus, "state": state, "text": text}}
                 if log:
                     live["events"].append(
-                        {
-                            "id": len(live["events"]) + 1,
-                            "agent": agent,
-                            "state": "tool",
-                            "text": text,
-                        }
+                        {"id": len(live["events"]) + 1, "agent": agent, "state": state, "text": text}
                     )
-                if scene:
+                if scene is not None:
                     self._draft = scene
                     self.version += 1
                 if self._visible:
                     self._notify()
-                return True
 
+        def advance(start, end, rooms, label):
+            delta = {k: end.get(k, 0) - start.get(k, 0) for k in set(start) | set(end)}
+            distance = max(map(abs, delta.values()), default=0)
+            steps = min(26, max(8, ceil(distance / 0.16))) if self._visible else 1
+            for index in range(1, steps + 1):
+                if stop.is_set():
+                    raise DesignError("Layout edit stopped.")
+                state = end if index == steps else {
+                    k: start.get(k, 0) + delta[k] * index / steps for k in delta
+                }
+                draft = floor.render(state, old)
+                affected = [
+                    s for s in draft["layout"]["spaces"]
+                    if s["id"] in rooms or (not rooms and s["moved"])
+                ]
+                focus = Polygon(affected[0]["shape"]).bounds if affected else bounds
+                detail = " · ".join(f"{s['id']} {s['area']:.1f} m²" for s in affected[:3])
+                publish("Adjusting layout", "Geometry", label + " · " + detail, focus, draft, log=False)
+                if self._visible and index < steps and stop.wait(0.055):
+                    raise DesignError("Layout edit stopped.")
+            floor.check(draft)
+            return draft
+
+        model = None
         try:
-            fixed = self.source["structure"]
-            bounds = self.source["bounds"]
+            fixed = floor.source["structure"]
+            bounds = floor.source["bounds"]
             publish(
-                "Reading constraints",
-                "Structure",
+                "Reading constraints", "Structure",
                 f"{len(fixed['columns'])} columns · {len(fixed['cores'])} core regions",
                 fixed["cores"][0] if fixed["cores"] else bounds,
             )
-            start = old
-            for number, group in enumerate(groups or [()], 1):
-                if stop.is_set():
-                    return
-                phase = "Adjusting layout"
-                if group:
-                    phase = f"Adjusting rooms {' / '.join(group)} · {number} of {len(groups)}"
-                    target = floor.solve(start, Edit("balance", group))
-                keys = set(start) | set(target)
-                delta = {k: target.get(k, 0) - start.get(k, 0) for k in keys}
-                distance = max(map(abs, delta.values()), default=0)
-                least, most = (16, 32) if group else (3, 12)
-                steps = min(most, max(least, ceil(distance / 0.18)))
-                if not self._visible:
-                    steps = 1
-                for index in range(1, steps + 1):
-                    if stop.is_set():
-                        return
-                    state = target if index == steps else {
-                        k: start.get(k, 0) + delta[k] * index / steps for k in delta
-                    }
-                    scene = floor.render(state, old)
-                    info = scene["layout"]
-                    affected = [
-                        s for s in info["spaces"]
-                        if s["moved"] and (not group or s["id"] in group)
-                    ]
-                    current = affected[0] if affected else None
-                    focus = Polygon(current["shape"]).bounds if current else bounds
-                    detail = " · ".join(f"{s['id']} {s['area']:.1f} m²" for s in affected[:3])
-                    if not publish(
-                        phase, "Layout", detail or f"{index}/{steps}", focus, scene,
-                        log=not group or index == steps,
-                    ):
-                        return
-                    if self._visible and index < steps and stop.wait(0.05 if group else 0.15):
-                        return
-                start = target
+            if prompt:
+                model = self._factory()
+                history = []
+                target, scene = old, self.source
+                for turn in range(1, MAX_TURNS + 1):
+                    publish("Planning layout", config.MODEL_NAME, f"Layout request {turn}", state="model")
+                    try:
+                        calls, controls = plan_turn(model, prompt, floor, target, history, turn)
+                    except ValueError as exc:
+                        history.append({"rejected": str(exc)})
+                        publish("Checking geometry", "Rejected", str(exc))
+                        continue
+                    if len(calls) == 1 and calls[0].name == "finish":
+                        decode_edit(calls[0], controls, history)
+                        if target == old:
+                            raise DesignError("The model made no changes to the plan.")
+                        publish("Reviewing layout", config.MODEL_NAME, "finish · done")
+                        break
+                    for function in calls:
+                        if stop.is_set():
+                            return
+                        record = {}
+                        try:
+                            if function.name == "finish":
+                                raise ValueError("Review the new measurements before finishing.")
+                            edit, record = decode_edit(function, controls, history)
+                            label = f"{record['tool']} · {record['target']} · {edit.value:+g} m"
+                            publish("Adjusting layout", config.MODEL_NAME, label)
+                            candidate = floor.solve(target, edit)
+                            draft = advance(target, candidate, edit.rooms, label)
+                        except ValueError as exc:
+                            # A rejected tool call discards only its own tentative geometry.
+                            history.append({**record, "rejected": str(exc)[:160]})
+                            publish("Checking geometry", "Rejected", str(exc)[:160], scene=scene)
+                            continue
+                        target, scene = candidate, draft
+                        measured = {
+                            s["id"]: s["area"] for s in scene["layout"]["spaces"]
+                            if s["id"] in edit.rooms
+                        }
+                        history.append({**record, "accepted": True, "updated_area_m2": measured})
+                        sizes = " · ".join(f"{k} {v:.2f} m²" for k, v in measured.items())
+                        publish("Checking geometry", "Validated", sizes or "Corridor geometry")
+                else:
+                    raise DesignError("Model turn limit reached. Layout unchanged.")
+            else:
+                scene = advance(old, target, (), command)
             publish(
-                "Checking openings",
-                "Access",
-                "Checking door and corridor geometry",
-                Polygon(info["corridors"][0]["shape"]).bounds,
+                "Checking openings", "Geometry", "Checking door and corridor geometry",
+                Polygon(scene["layout"]["corridors"][0]["shape"]).bounds,
             )
             floor.check(scene)
             with self._changed:
@@ -437,13 +422,15 @@ class PreviewChannel:
                 self._job = self._draft = None
                 self._live.update(
                     state="failed",
-                    phase=str(exc)[:160]
-                    if isinstance(exc, ValueError)
+                    phase=str(exc)[:180] if isinstance(exc, (DesignError, ValueError))
                     else "Could not validate the layout.",
                     agents={},
                 )
                 self.version += 1
                 self._notify()
+        finally:
+            if model is not None:
+                model.close()
 
     def start(self, version, brief):
         with self._changed:

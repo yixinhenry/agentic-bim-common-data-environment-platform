@@ -7,7 +7,7 @@ model deletion. For installation and a short walkthrough, see the main README.
 
 ## Visualize generation
 
-Use **Project → Project files** to upload a drawing or model. Only ARC roles can upload a DWG or DXF. For example, choose **ARC → ARC-MOD-SHELL** and use **Upload drawing or model**. Choose **Save drawing** to keep a CAD reference in the current role's project context or **Save ARC WIP** for an IFC. Saving selects the file in the viewer. You can also select the synthetic HK18 example without uploading anything.
+Use **Project → Project files** to upload a drawing or model. Only ARC roles can upload a DWG or DXF. For example, choose **ARC → ARC-MOD-SHELL** and use **Upload drawing or model**. Choose **Save drawing** to keep a CAD reference in the current role's project context or **Save ARC WIP** for an IFC. Saving selects the file in the viewer. The selector only lists accessible files in the current project.
 
 The viewer displays saved files and completed study models with **Visualize generation** on or off. This checkbox controls the agent pointers, intermediate geometry and activity list. You can switch it during generation without restarting the job.
 
@@ -15,7 +15,7 @@ Send a design request in chat. For example, “Build a four-storey ARC model fro
 
 The live workflow requires the configured DeepSeek-compatible tool-calling model. It sends the chat request and numeric plan summaries to the model. Opening a drawing runs local vector analysis. The viewer shows active requests, tool locations and completed geometry. **Activity** lists actual operations. Ask to stop in chat to cancel a job. An interrupted study is excluded from IFC export.
 
-For a full demonstration, select **Example · HK18 typical housing floor**, turn on **Visualize generation** and send “Route ventilation, water and power to all flats, resolve clashes and build a 12-storey federated model at 3.3 m per level.” The viewer interpolates new geometry as the tools commit it. It shows the current state immediately when reconnected or when generation finishes. The animation respects the browser's reduced-motion preference. Run time and API usage vary with the model and network. The detailed HK18 workflow uses more tool calls than ARC alone.
+For a full demonstration, upload [HK18.dxf](../samples/HK18.dxf), turn on **Visualize generation** and send “Route ventilation, water and power to all flats, resolve clashes and build a 12-storey federated model at 3.3 m per level.” The viewer interpolates new geometry as the tools commit it. It shows the current state immediately when reconnected or when generation finishes. The animation respects the browser's reduced-motion preference. Run time and API usage vary with the model and network. The detailed HK18 workflow uses more tool calls than ARC alone.
 
 The annotated HK18 study uses 18 flat boundaries, door openings and shaft locations. It tests direct paths against walls, routes mains and branches, places terminals, and coordinates elevations in the core and each wing. Red markers identify blocked routes or active intersections. Resolved 3D markers briefly turn green. A review checks wall and slab conflicts and verifies that each terminal connects to a supply path. Multiple storeys reuse the checked floor with aligned risers through slab openings. Other drawings use a clear straight corridor for the three systems. These conceptual checks cover the modeled geometry and exclude structural checks, capacity calculations and code compliance.
 
@@ -31,11 +31,11 @@ Plans are computed on demand. The viewer caches up to six discipline and storey 
 
 ## Floor layout studies
 
-Open **Example · HK18 typical housing floor**. To study a project IFC, use an ARC role with WIP access and choose **IFC layout · ARC WIP** in the same selector. The regular IFC view remains available. An optional IFC placed in the local data directory under `layout_examples/` appears as a local example in standalone mode and for ARC project roles. Only put files there that those users may see.
+Upload [HK18.dxf](../samples/HK18.dxf) to the project, or upload an IFC with an ARC modeling role using **Project → Project files → Save ARC WIP**. To study the uploaded IFC choose **IFC layout · ARC WIP** in the viewer. The regular IFC view remains available. A new project starts empty.
 
 **Structure** toggles the amber overlay. Hiding the overlay keeps all constraints active. **Visualize generation** shows the current tool, intermediate geometry and activity. Leave it off to see the accepted result directly. Blue zones changed in the latest operation. Dashed grey lines indicate previous door positions.
 
-For a one-prompt demo, enable **Visualize generation** and send “Make all rooms more equal in area” or “让所有房间的面积平均一点。” The drawing supplies the structural constraints automatically. Watch each connected group of rooms change in turn. A single “Undo” restores the entire floor.
+For a one-prompt demo, enable **Visualize generation** and send “Make all rooms more equal in area” or “让所有房间的面积平均一点。” The drawing supplies the structural constraints automatically. Watch the model request individual edits and the viewer update the dimensions. A single “Undo” restores the entire floor.
 
 Other examples for HK18 follow.
 
@@ -44,13 +44,13 @@ Other examples for HK18 follow.
 - “Widen the east corridor to 2.4 m.”
 - “Undo” or “Reset layout.”
 
-The local parser handles common Chinese and English edits. The configured text model can classify additional wording into a limited set of layout actions. Geometry comes from the drawing and the local solver. This flow does not call the CAD vision service. An unspecified room increase or decrease uses 5%. An unspecified corridor widening adds 0.30 m. These are study settings, not regulatory limits.
+Natural-language design edits require the configured tool-calling model. The model receives the prompt, room labels and numbers, measured areas, editable wall pairs with signed travel estimates, door axes and corridor widths. Source files, project paths and IFC identifiers stay local. The model selects the target and signed displacement for each partition, door or corridor edit. The local tools rebuild and validate geometry. The footer counts model calls for intent recognition, planning and review. **Activity** shows layout requests, operations and any rejection. One response can contain several primitive calls. The executor returns measurements to the model for review before committing the study. API failure, cancellation or reaching the turn limit discards the draft. Undo, reset and the fixed-element query are local controls.
 
 ### Geometry and scope
 
 - HK18 uses the 18 annotated **flat** zones, entrance blocks and plumbing markers. The solver moves shared partitions within a row and preserves the outer strip at windows. It measures gross zone areas clipped to the outline. Interior fixtures are schematic. CAD recognition uses layer and block labels, closed outlines and lift/stair evidence. HK18 lacks a column layer. Four demo columns and their axes come from the corners of the detected lift-bank walls. They require structural verification. Arbitrary unannotated CAD needs a room mapping before editing.
 - The IFC adapter chooses the storey containing the most spaces. It targets straight, axis-aligned walls, rectangular rooms and a single named corridor with space boundaries, hosted openings and consistent room labels. It estimates room area from orthogonal extents less column footprints. It identifies columns and grid axes from the IFC objects, fixes walls marked load-bearing and uses their connected envelopes as core regions. Grid or column objects are optional. Without marked core walls, corridor dimensions refer to the whole corridor span. Exit spaces stay fixed. The viewer flags rooms with no linked entrance.
-- Balancing reduces differences within connected groups of rooms with movable shared walls. The footer reports the population standard deviation of room or zone areas in m². The model can retain a spread when groups cannot exchange area. Edits affect the typical floor in the current viewer session. A new layout supersedes the previous 3D study. Export before changing the drawing or role. The source file and WIP stay unchanged.
+- Only adjoining rooms with a movable common partition can exchange area. The footer reports the population standard deviation of room or zone areas in m². The model can retain a spread when groups cannot exchange area. Edits affect the typical floor in the current viewer session. A new layout supersedes the previous 3D study. Export before changing the drawing or role. The source file and WIP stay unchanged.
 
 ### Exchange for downstream checks
 

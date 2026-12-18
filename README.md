@@ -29,8 +29,9 @@ and a common data environment with WIP, Shared, Published, and Archived states.
 
 ### CAD reference to IFC
 
-Choose **Example · HK18 typical housing floor** in the viewer, or use an ARC role
-to upload a DWG or DXF under **Project → Project files** and select **Save drawing**.
+Use an ARC role to upload a DWG or DXF under **Project → Project files** and
+select **Save drawing**. For the example below, upload [HK18.dxf](samples/HK18.dxf).
+Each project lists only its own files that the selected role can access.
 Enable **Visualize generation** to see agent activity, routing and clash checks
 as the model takes shape. Try this request in chat.
 

@@ -189,8 +189,8 @@ function workflow() {
     live.mode === "layout"
       ? [
           ["Structure", /Reading/],
-          ["Layout", /Adjusting/],
-          ["Openings", /Checking/],
+          ["Layout", /Planning|Adjusting|Checking geometry|Reviewing layout/],
+          ["Openings", /Checking openings/],
           ["Review", /ready/],
         ]
       : [
@@ -304,6 +304,10 @@ function update() {
     if (editing || data.layout) {
       const info = data.layout;
       const summary = [];
+      if (live?.layoutRequests) {
+        const count = live.layoutRequests + (live.intentRequests || 0);
+        summary.push(engine + " · " + count + (count === 1 ? " model call" : " model calls"));
+      }
       if (info) {
         const metric = data.ifc_floor ? "Room area SD" : "Zone area SD";
         summary.push(metric + " " + info.previousSpread + " → " + info.spread + " m²");

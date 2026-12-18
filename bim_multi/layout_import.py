@@ -7,7 +7,6 @@ from shapely import get_parts, union_all
 from shapely.geometry import LineString, Polygon, box
 
 from .coordination import DATUM, STOREY, _profile
-from .layout import _direction
 
 
 def read_ifc_scene(path, label):
@@ -186,122 +185,66 @@ class IfcFloor:
             hall[j] - (self.cores.bounds[j] if not self.cores.is_empty else hall[(j + 2) % 4])
         )
 
-    def partition_pairs(self):
-        return [(i, f) for i, f in self.faces.items() if "Hall" not in f and len(f) == 2]
+    def partitions(self):
+        for wid, faces in self.faces.items():
+            if "Hall" not in faces and len(faces) == 2 and wid not in self.locks:
+                # Increasing world coordinates enlarge the west or south room.
+                a, b = sorted(faces, key=faces.get, reverse=True)
+                yield (a, b), wid, faces[a] % 2
 
-    def balance_groups(self):
-        # A shared movable partition connects rooms. A corridor or locked wall never does.
-        neighbors = defaultdict(set)
-        for _, (a, b) in self.partition_pairs():
-            neighbors[a].add(b)
-            neighbors[b].add(a)
-        for start in self.rooms:
-            if start not in neighbors:
-                continue
-            group, pending = set(), [start]
-            while pending:
-                room = pending.pop()
-                group.add(room)
-                pending.extend(neighbors.pop(room, set()) - group)
-            yield sorted(group)
+    def controls(self, state):
+        walls, doors = {}, {}
+        for (a, b), _, axis in self.partitions():
+            first, second = self.rect(a, state), self.rect(b, state)
+            length = first[3 - axis] - first[1 - axis]
+            lo = 1.1 - (first[axis + 2] - first[axis])
+            hi = second[axis + 2] - second[axis] - 1.1
+            walls[a, b] = ("EN"[axis], length, lo, hi)
+        for d in self.doors.values():
+            if d["room"] in self.rooms and d["host"] not in self.locks:
+                l, b, r, t = self.walls[d["host"]]
+                doors[d["room"]] = "E" if r - l > t - b else "N"
+        return walls, doors, {s: round(self.width(s, state), 3) for s in self.hall}
 
     def solve(self, old, edit):
         state = old.copy()
-        action = edit.action
-        for k in edit.rooms:
-            if k not in self.rooms:
-                raise ValueError("Unknown room " + k + ". Use " + ", ".join(self.rooms) + ".")
-        if action in ("corridor", "widen"):
+        if edit.action == "corridor":
             for side in edit.wing or self.hall:
                 if side not in self.hall:
                     raise ValueError("No adjustable corridor wall on that side.")
                 wid = self.hall[side]
-                width = self.width(side, state)
-                amount = edit.value if action == "widen" else edit.value - width
-                if not edit.wing and action == "corridor" and amount < 0:
-                    continue
-                if width + amount < 0.45 or abs(amount) > 3:
+                if self.width(side, state) + edit.value < 0.45 or abs(edit.value) > 3:
                     raise ValueError("Requested corridor change is outside the study range.")
-                state[wid] = state.get(wid, 0) + amount * (1 if side in "NE" else -1)
-        elif action == "door":
-            if not edit.rooms:
-                raise ValueError("Specify the room entrance to move.")
+                state[wid] = state.get(wid, 0) + edit.value * (1 if side in "NE" else -1)
+        elif edit.action == "door":
             entry = next(
-                ((i, d) for i, d in self.doors.items() if d["room"] == edit.rooms[0]), None
+                (i for i, d in self.doors.items()
+                 if (d["room"],) == edit.rooms and d["room"] in self.rooms
+                 and d["host"] not in self.locks), None
             )
-            if not entry:
-                raise ValueError("No hosted entrance in this room. Choose a room with a door.")
-            i, d = entry
-            axis = self.walls[d["host"]]
-            direction = "E" if axis[2] - axis[0] > axis[3] - axis[1] else "N"
-            sign = _direction(direction, edit.direction)
-            if not edit.direction:
-                k = 0 if direction == "E" else 1
-                center = self.space(d["room"], state).centroid.coords[0][k]
-                sign = 1 if center > box(*d["box"]).centroid.coords[0][k] else -1
-            centre, origin, lo, hi = self.door_centre(i, state)
-            destination = centre + edit.value * sign
+            if entry is None:
+                raise ValueError("No editable entrance in this room.")
+            centre, origin, lo, hi = self.door_centre(entry, state)
+            destination = centre + edit.value
             if not lo - 1e-6 <= destination <= hi + 1e-6:
-                raise ValueError(
-                    "Insufficient wall length. Try a smaller distance or the opposite direction."
-                )
-            state[i] = destination - origin
+                raise ValueError(f"Door travel range is {lo-centre:.3f} to {hi-centre:.3f} m.")
+            state[entry] = destination - origin
+        elif edit.action == "wall":
+            wid = next((i for rooms, i, _ in self.partitions() if rooms == edit.rooms), None)
+            if wid is None:
+                raise ValueError("Select a shared editable wall.")
+            state[wid] = state.get(wid, 0) + edit.value
         else:
-            pairs = self.partition_pairs()
-            if action == "balance":
-                # Pairwise relaxation shares available area without crossing a fixed spine.
-                for _ in range(8):
-                    for wid, faces in pairs:
-                        a, b = faces
-                        if edit.rooms and (a not in edit.rooms or b not in edit.rooms):
-                            continue
-                        delta = (self.space(b, state).area - self.space(a, state).area) / 2
-                        self.shift(state, wid, a, delta)
-            else:
-                if not edit.rooms:
-                    raise ValueError("Name the room or two adjacent rooms.")
-                k = edit.rooms[0]
-                options = [
-                    (wid, faces) for wid, faces in pairs if all(t in faces for t in edit.rooms)
-                ]
-                if not options:
-                    raise ValueError("These rooms have no shared editable wall.")
-                wid, faces = max(
-                    options,
-                    key=lambda pair: self.space(next(t for t in pair[1] if t != k), state).area,
-                )
-                if action == "wall":
-                    sign = _direction("E" if faces[k] % 2 == 0 else "N", edit.direction)
-                    state[wid] = state.get(wid, 0) + sign * edit.value
-                else:
-                    area = self.space(k, state).area
-                    delta = {
-                        "area": edit.value - area,
-                        "percent": area * edit.value / 100,
-                        "add": edit.value,
-                    }[action]
-                    self.shift(state, wid, k, delta)
+            raise ValueError("Unknown layout operation.")
         if all(abs(state[k] - old.get(k, 0)) < 1e-4 for k in state):
             raise ValueError("No feasible change for this selection.")
         self.validate(state)
         return state
 
-    def shift(self, state, wid, key, delta):
-        face = self.faces[wid][key]
-        t = 1 - face % 2
-        rect = self.rect(key, state)
-        target = self.space(key, state).area + delta
-        for _ in range(3):
-            state[wid] = state.get(wid, 0) + delta / (rect[t + 2] - rect[t]) * (
-                1 if face > 1 else -1
-            )
-            self.validate(state)
-            delta = target - self.space(key, state).area
-
     def validate(self, state):
         for k in self.rooms:
             l, b, r, t = self.rect(k, state)
-            if min(r - l, t - b) < 1.1:
+            if min(r - l, t - b) < 1.1 - 1e-6:
                 raise ValueError(f"The edit leaves too little space in room {k}.")
         if not self.cores.is_empty and not box(*self.rect("Hall", state)).covers(self.cores):
             raise ValueError("This change would cross the structural core.")
