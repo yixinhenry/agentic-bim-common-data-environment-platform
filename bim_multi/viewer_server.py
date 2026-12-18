@@ -43,6 +43,8 @@ class ViewerHandler(BaseHTTPRequestHandler):
         request = urlparse(self.path)
         if request.path in {"/", "/index.html"}:
             self._file(DIST_DIR / "index.html", "text/html; charset=utf-8")
+        elif request.path == "/preview":
+            self._preview(parse_qs(request.query))
         elif request.path == "/fragment":
             self._fragment(parse_qs(request.query))
         elif request.path == "/fragments-worker.mjs":
@@ -56,10 +58,40 @@ class ViewerHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         request = urlparse(self.path)
+        if request.path == "/preview":
+            self._preview(parse_qs(request.query), post=True)
+            return
         if request.path != "/selection":
             self.send_error(404)
             return
         self._selection()
+
+    def _preview(self, query, *, post=False):
+        from .preview_channel import find_channel
+
+        # This endpoint accepts only a capability minted by the Streamlit session.
+        # Never accept a file, project or role identifier from the iframe.
+        auth = self.headers.get("Authorization", "")
+        channel = find_channel(auth.removeprefix("Bearer ")) if auth.startswith("Bearer ") else None
+        if channel is None:
+            self._json(404, {"error": "Preview closed. Select the drawing again."})
+            return
+        try:
+            version = query.get("version", [""])[0]
+            if not post and "plan" in query:
+                self._json(200, channel.project_plan(self.server.db_path))
+            elif not post:
+                after = int(query["after"][0]) if "after" in query else None
+                self._json(200, channel.snapshot(version, after))
+            elif "export" in query:
+                content = channel.export(int(version), query["export"][0])
+                self._write_response(200, content, "application/octet-stream")
+            else:
+                self._json(405, {"error": "Send a design request in chat."})
+        except (TypeError, ValueError) as exc:
+            self._json(400, {"error": str(exc)[:200]})
+        except Exception:
+            self._json(500, {"error": "Processing failed. Check the drawing geometry and try again."})
 
     def _model_request(self, query) -> tuple[int, str, CDEState, Path] | None:
         try:

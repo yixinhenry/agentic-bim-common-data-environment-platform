@@ -5,15 +5,25 @@
 Implementation details for CAD reference import, IFC generation, validation, and
 model deletion. For installation and a short walkthrough, see the main README.
 
+## Visualize generation
+
+Use **Project → Project files** to upload a drawing or model. Only ARC roles can upload a DWG or DXF. For example, choose **ARC → ARC-MOD-SHELL** and use **Upload drawing or model**. Choose **Save drawing** to keep a CAD reference in the current role's project context or **Save ARC WIP** for an IFC. Saving selects the file in the viewer. You can also select the synthetic HK18 example without uploading anything.
+
+The viewer displays saved files and completed study models with **Visualize generation** on or off. This checkbox controls the agent pointers, intermediate geometry and activity list. You can switch it during generation without restarting the job.
+
+Send a design request in chat. For example, “Build a four-storey ARC model from this plan” or “Route air, water and power on this plan, coordinate the services and build three storeys at 3.3 m each.” The planner asks for a missing storey count. The study repeats the same floor, with 3.15 m floor-to-floor unless specified. Up to 100 storeys are supported, subject to model size.
+
+The live workflow requires the configured DeepSeek-compatible tool-calling model. It sends the chat request and numeric plan summaries to the model. Opening a drawing runs local vector analysis. The viewer shows active requests, tool locations and completed geometry. **Activity** lists actual operations. Ask to stop in chat to cancel a job. An interrupted study is excluded from IFC export.
+
+For a full demonstration, select **Example · HK18 typical housing floor**, turn on **Visualize generation** and send “Route ventilation, water and power to all flats, resolve clashes and build a 12-storey federated model at 3.3 m per level.” The viewer interpolates new geometry as the tools commit it. It shows the current state immediately when reconnected or when generation finishes. The animation respects the browser's reduced-motion preference. Run time and API usage vary with the model and network. The detailed HK18 workflow uses more tool calls than ARC alone.
+
+The annotated HK18 study uses 18 flat boundaries, door openings and shaft locations. It tests direct paths against walls, routes mains and branches, places terminals, and coordinates elevations in the core and each wing. Red markers identify blocked routes or active intersections. Resolved 3D markers briefly turn green. A review checks wall and slab conflicts and verifies that each terminal connects to a supply path. Multiple storeys reuse the checked floor with aligned risers through slab openings. Other drawings use a clear straight corridor for the three systems. These conceptual checks cover the modeled geometry and exclude structural checks, capacity calculations and code compliance.
+
+Use **2D**, **3D**, **ARC**, **MEP**, **Federated** and the level selector to inspect available geometry. Project IFC plans use projected model edges. Use 3D for element selection and clash highlighting. Export the current discipline selection as IFC4 before switching drawings or closing the preview. A live design is a study and leaves project WIP and issue records unchanged.
+
 ## DWG reference generation
 
-In any ARC team conversation, drag one `.dwg` file into the chat input and add a
-request such as:
-
-```text
-Use this ground-floor drawing to create ARC.ifc. Use 3.3 m walls, treat blocks
-named D-* as doors, and omit furniture.
-```
+Save a DWG under **Project → Project files** and select it in the viewer. For the audited ARC WIP workflow, an ARC modeler with an empty WIP slot can send “Create ARC WIP from the selected drawing” in chat. This uses Kimi visual analysis and the project IFC compiler. Ordinary design requests create studies that can be exported separately.
 
 The attachment is stored immutably with its SHA-256 digest. The import pipeline
 converts DWG to DXF, reads units and layers, forms walls only from mutually best
@@ -89,8 +99,7 @@ without a shell:
 BIM_MULTI_DWG_TO_DXF_COMMAND=dwgread -O DXF -o {output} {input}
 ```
 
-The interface intentionally accepts DWG while the internal analyzer also accepts
-DXF for automated tests and future import routes. See
+The project uploader accepts DWG and DXF references for ARC roles. See
 [`OPEN_SOURCE_REFERENCES.md`](../OPEN_SOURCE_REFERENCES.md) for provenance.
 
 ## From-zero model creation

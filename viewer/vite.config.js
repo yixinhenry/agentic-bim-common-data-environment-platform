@@ -18,6 +18,7 @@ export default defineConfig({
   resolve: { alias: aliases },
   build: {
     target: "es2022",
+    rollupOptions: { input: ["index.html", "generation.html"] },
     chunkSizeWarningLimit: 8000,
   },
 });

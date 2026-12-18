@@ -1,16 +1,28 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Agentic BIM Common Data Environment Platform — Federated Viewer</title>
-</head>
-<body>
-  <div id="cde-progress" aria-label="CDE model state"></div>
-  <div id="viewer"></div>
-  <div id="status">Preparing models…</div>
-  <div id="legend"></div>
-  <div id="selection" hidden></div>
-  <script type="module" src="/src/main.js"></script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agentic BIM Common Data Environment Platform — Federated Viewer</title>
+  </head>
+  <body>
+    <header>
+      <div class="switch" id="view" aria-label="View">
+        <button data-view="2d" aria-pressed="false" disabled>2D</button>
+        <button data-view="3d" aria-pressed="true" disabled>3D</button>
+      </div>
+      <div class="switch" id="layer" aria-label="Discipline"></div>
+      <div class="spacer"></div>
+      <button id="fit">Fit to view</button>
+    </header>
+    <main>
+      <div id="cde-progress" aria-label="CDE model state"></div>
+      <div id="viewer"></div>
+      <canvas id="plan" hidden></canvas>
+      <div id="status">Preparing models…</div>
+      <div id="legend"></div>
+      <div id="selection" hidden></div>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
 </html>

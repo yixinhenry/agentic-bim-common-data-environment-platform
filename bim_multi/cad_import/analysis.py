@@ -1809,12 +1809,8 @@ def _round_point(point: tuple[float, float]) -> list[float]:
     return [round(point[0], 4), round(point[1], 4)]
 
 
-def analyze_dxf(
-    path: Path,
-    *,
-    plan_view_names: Iterable[str] | None = None,
-) -> dict[str, Any]:
-    """Extract a bounded, metre-based plan summary for an ARC generation agent."""
+def read_dxf(path: Path) -> tuple[Any, list[str]]:
+    """Open a reference, including LibreDWG files with doubled CRLFs."""
     try:
         import ezdxf
     except ImportError as exc:
@@ -1836,6 +1832,16 @@ def analyze_dxf(
             f"normalized {doubled_newlines} doubled CRLF sequences and applied "
             f"{len(auditor.fixes)} ezdxf fixes."
         )
+    return document, recovery_warnings
+
+
+def analyze_dxf(
+    path: Path,
+    *,
+    plan_view_names: Iterable[str] | None = None,
+) -> dict[str, Any]:
+    """Extract a bounded, metre-based plan summary for an ARC generation agent."""
+    document, recovery_warnings = read_dxf(path)
     modelspace = document.modelspace()
     top_level = list(modelspace)
     requested_plan_names = {

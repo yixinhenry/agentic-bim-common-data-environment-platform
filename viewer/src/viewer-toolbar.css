@@ -1,0 +1,60 @@
+header {
+  padding: 10px 12px;
+}
+header,
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header {
+  border-bottom: 1px solid #dce4ea;
+  flex-wrap: wrap;
+}
+.spacer {
+  flex: 1;
+}
+button,
+select {
+  background: white;
+  color: #41566a;
+  border: 1px solid #d7e1e7;
+  font: inherit;
+  border-radius: 6px;
+  padding: 0 10px;
+  height: 32px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover:enabled,
+select:hover:enabled {
+  background: #eff5fa;
+}
+button:disabled,
+select:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+button:focus-visible,
+select:focus-visible {
+  outline: 2px solid #2968d7;
+  outline-offset: 1px;
+}
+.switch {
+  background: #eff3f6;
+  padding: 3px;
+  gap: 1px;
+  border-radius: 8px;
+}
+.switch button {
+  font-size: 12px;
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+  height: 27px;
+}
+.switch [aria-pressed="true"] {
+  background: white;
+  color: #135cb3;
+  box-shadow: 0 1px 3px #2f4c6526;
+}

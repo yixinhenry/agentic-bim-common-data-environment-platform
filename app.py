@@ -8,13 +8,12 @@ from pathlib import Path
 
 import streamlit as st
 
-from bim_multi import projects, storage
+from bim_multi import generation_ui, projects, storage
 from bim_multi.agent import availability_message, run_agent
 from bim_multi.cad_import import (
     auto_generate_arc_wip,
     cad_reference_context,
     reprocess_cad_reference,
-    save_cad_reference,
 )
 from bim_multi.config import DB_PATH, MODEL_NAME, PROJECTS_DIR
 from bim_multi.diagnostics import diagnostic_markdown, exception_diagnostic
@@ -57,15 +56,6 @@ IDENTITY_ORDER = [
     Identity.STR,
     Identity.MEP,
 ]
-
-
-def chat_submission_parts(submission: object) -> tuple[str, list[object]]:
-    """Normalize Streamlit text-only and file-enabled chat submissions."""
-    if isinstance(submission, str):
-        return submission.strip(), []
-    text = str(getattr(submission, "text", "") or "").strip()
-    files = list(getattr(submission, "files", ()) or ())
-    return text, files
 
 
 @st.cache_resource
@@ -128,6 +118,14 @@ def inject_css() -> None:
             border: 1px solid #dbe3ec; border-radius: 10px; padding: .7rem;
             background: #fff; margin-bottom: .5rem;
         }
+        .st-key-generation_visible [data-testid="stCheckbox"] label p {
+            font-size: .82rem;
+            color: #64748b;
+        }
+        .st-key-generation_visible [data-testid="stCheckbox"] {
+            display: flex;
+            justify-content: flex-end;
+        }
         .viewer-column-marker,
         .chat-column-marker,
         .clash-panel-marker { display: none; }
@@ -177,38 +175,42 @@ def render_project_files(project_id: int) -> None:
     role = active_project_role()
     discipline = role_discipline(role)
     st.markdown("#### Project files")
-    if role in MOD_ROLES and discipline:
-        record = slots.get((discipline, CDEState.WIP.value))
-        label = f"{discipline} WIP"
-        if record:
-            st.caption(f"✓ {label} — {record['original_filename']}")
-        else:
-            st.caption(f"○ {label} — not uploaded")
+    can_save_ifc = role in MOD_ROLES and discipline is not None
+    can_save_cad = discipline == "ARC"
+    if can_save_ifc or can_save_cad:
+        types = (["ifc"] if can_save_ifc else []) + (["dwg", "dxf"] if can_save_cad else [])
+        if can_save_ifc:
+            record = slots.get((discipline, CDEState.WIP.value))
+            st.caption(f"{discipline} WIP · " + (record["original_filename"] if record else "Not uploaded"))
+        if can_save_cad:
+            st.caption("DWG / DXF · Architectural reference")
         upload = st.file_uploader(
-            f"Upload or replace {label}",
-            type=["ifc"],
-            key=f"upload-{project_id}-{discipline}-WIP",
-            label_visibility="collapsed",
+            "Upload drawing or model" if can_save_ifc and can_save_cad else
+            ("Upload CAD drawing" if can_save_cad else f"Upload or replace {discipline} WIP"),
+            type=types,
+            key=f"project-file-{project_id}-{role.value}",
         )
-        if upload is not None and st.button(
-            f"Save {label}",
-            key=f"save-{project_id}-{discipline}-WIP",
-            use_container_width=True,
-        ):
-            try:
-                projects.save_upload(
-                    DB_PATH,
-                    project_id,
-                    discipline,
-                    upload.name,
-                    upload,
-                    uploaded_by=role.value,
-                )
-            except Exception as exc:
-                st.error(f"Unable to save {label}: {exc}")
-            else:
-                st.success(f"{label} uploaded.")
-                st.rerun()
+        if upload is not None:
+            is_cad = Path(upload.name).suffix.lower() in {".dwg", ".dxf"}
+            label = "drawing" if is_cad else f"{discipline} WIP"
+            if st.button(f"Save {label}", key=f"save-file-{project_id}-{role.value}", width="stretch"):
+                try:
+                    if is_cad:
+                        selected = generation_ui.save_drawing(project_id, role, upload)
+                    elif can_save_ifc and Path(upload.name).suffix.lower() == ".ifc":
+                        projects.save_upload(
+                            DB_PATH, project_id, discipline, upload.name, upload,
+                            uploaded_by=role.value,
+                        )
+                        selected = ((discipline, CDEState.WIP),)
+                    else:
+                        raise PermissionError("This type of file is not available for the current role.")
+                except Exception as exc:
+                    st.error(f"Unable to save {label}. {exc}")
+                else:
+                    st.session_state[f"viewer-models-{project_id}-{role.value}"] = selected
+                    st.session_state.pop("viewer_clash", None)
+                    st.success(f"Saved {upload.name}. Close Project to view it.")
     else:
         st.caption("WIP upload is available to concrete MOD roles.")
 
@@ -697,47 +699,44 @@ def render_viewer(
     project_id: int,
     identity: Identity,
     project_role: ProjectRole,
+    channel,
 ) -> tuple[tuple[str, CDEState], ...]:
     render_model_actions(project_id, project_role)
     choices = model_choices(project_id, project_role)
-    if not choices:
-        st.info(
-            "No model slot is available for the current role. The project can stay "
-            "empty; ask the Project Manager Agent to create this discipline's IFC "
-            "from zero in the chat."
-        )
-        return ()
+    drawings = generation_ui.drawings(project_id, project_role)
+    options = [*choices, *drawings, "sample"]
     selector_key = f"viewer-models-{project_id}-{project_role.value}"
     override = st.session_state.pop("viewer_model_override", None)
     if override and override["project_id"] == project_id:
-        override_choice = tuple(
-            (discipline, CDEState(state))
-            for discipline, state in override.get("slots", [])
-        )
-        if override_choice in choices:
-            st.session_state[selector_key] = override_choice
-    if st.session_state.get(selector_key) not in choices:
-        shared_choices = [
-            choice
-            for choice in choices
-            if all(state is CDEState.SHARED for _, state in choice)
-        ]
+        target = tuple((kind, CDEState(state)) for kind, state in override.get("slots", []))
+        if target in choices:
+            st.session_state[selector_key] = target
+    if st.session_state.get(selector_key) not in options:
+        shared = [c for c in choices if all(state is CDEState.SHARED for _, state in c)]
         st.session_state[selector_key] = (
-            max(shared_choices, key=len) if shared_choices else choices[0]
+            max(shared, key=len) if shared else choices[0] if choices else next(iter(drawings), None)
         )
-    model_column, version_column = st.columns(
-        [7.8, 1.2],
-        gap="small",
-        vertical_alignment="center",
+
+    def file_label(item):
+        if item == "sample":
+            return "Example · HK18 typical housing floor"
+        if item in drawings:
+            record = drawings[item]
+            return f"CAD · {record['original_filename']} · {item[:6]}"
+        return "IFC · " + _choice_label(item)
+
+    model_column, version_column = st.columns([7.8, 1.2], gap="small", vertical_alignment="center")
+    selected = model_column.selectbox(
+        "Drawing or model", options, index=None, format_func=file_label,
+        key=selector_key, label_visibility="collapsed", placeholder="Select a drawing or model",
     )
-    with model_column:
-        selected = st.selectbox(
-            "Models",
-            choices,
-            format_func=_choice_label,
-            key=selector_key,
-            label_visibility="collapsed",
-        )
+    channel.select_models(selected if isinstance(selected, tuple) else ())
+    if selected is None:
+        st.info("Select the HK18 example above or open Project to manage files.")
+        return ()
+    if isinstance(selected, str):
+        generation_ui.show_drawing(channel, viewer_url(str(DB_PATH)), selected, drawings.get(selected))
+        return ()
     with version_column:
         render_version_information(project_id, selected)
     kinds, version = model_query(project_id, selected)
@@ -755,7 +754,7 @@ def render_viewer(
         )
     st.iframe(
         f"{url}/?project_id={project_id}&identity={identity.value}"
-        f"&models={kinds}&v={version}{clash_query}",
+        f"&models={kinds}&v={version}{clash_query}#{channel.token}",
         height=720,
     )
     return selected
@@ -924,7 +923,10 @@ def render_chat(
     project_id: int,
     project_role: ProjectRole,
     viewer_models: tuple[tuple[str, CDEState], ...],
+    channel=None,
 ) -> None:
+    if channel:
+        channel.status = ""
     role_profile = ROLE_PROFILES[project_role]
     identity = role_profile.identity
     agent_profile = PROFILES[Identity.PROJECT_MANAGER]
@@ -971,123 +973,43 @@ def render_chat(
             f"{project_role.value} to continue your own conversation."
         )
     else:
-        chat_options = {
-            "key": f"chat-{project_id}-{project_role.value}",
-        }
-        if identity is Identity.ARC:
-            chat_options.update(
-                {
-                    "accept_file": True,
-                    "file_type": ["dwg"],
-                    "max_upload_size": 100,
-                }
-            )
         submission = st.chat_input(
-            (
-                "Describe the ARC model; optionally attach one DWG reference"
-                if identity is Identity.ARC
-                else "Enter a natural-language task"
-            ),
-            **chat_options,
+            "Describe the building, storeys and MEP needs" if channel else "Enter a natural-language task",
+            key=f"chat-{project_id}-{project_role.value}",
         )
-    if submission is not None:
-        prompt, cad_uploads = chat_submission_parts(submission)
-        if not prompt and not cad_uploads:
-            return
-        if len(cad_uploads) > 1:
-            st.error("Attach one DWG reference per message.")
-            return
-
-        cad_reference = None
-        if cad_uploads:
-            upload = cad_uploads[0]
-            cad_status = None
-            try:
-                with st.status(
-                    "Processing CAD and waiting for Kimi visual analysis",
-                    expanded=True,
-                ) as cad_status:
-                    def cad_event(
-                        event: str,
-                        message: str,
-                        payload: dict,
-                    ) -> None:
-                        del event, payload
-                        cad_status.write(message)
-
-                    cad_reference = save_cad_reference(
-                        DB_PATH,
-                        project_id,
-                        conversation_id,
-                        str(getattr(upload, "name", "reference.dwg")),
-                        upload,
-                        uploaded_by=project_role,
-                        use_visual_semantics=True,
-                        event_callback=cad_event,
-                    )
-                    vision_status = (
-                        cad_reference.get("analysis", {}).get("vision", {}).get("status")
-                    )
-                    cad_status.update(
-                        label=(
-                            "CAD conversion and Kimi visual analysis completed"
-                            if vision_status == "completed"
-                            else "CAD processing finished with a visual-analysis error"
-                        ),
-                        state="complete" if vision_status == "completed" else "error",
-                        expanded=vision_status != "completed",
-                    )
-            except Exception as exc:
-                if cad_status is not None:
-                    cad_status.update(
-                        label="CAD processing failed",
-                        state="error",
-                        expanded=True,
-                    )
-                st.error(f"Unable to save CAD reference: {exc}")
-                return
-            if not prompt:
-                prompt = (
-                    "Automatically convert this CAD reference into the ARC WIP IFC "
-                    "using Kimi K3 for visual semantics and deterministic vector "
-                    "geometry for measurement and topology."
-                )
-
-        visible_prompt = prompt
-        if cad_reference is not None:
-            state_label = (
-                "parsed"
-                if cad_reference["status"] == "ready"
-                else cad_reference["status"].replace("_", " ")
-            )
-            vision_status = cad_reference.get("analysis", {}).get("vision", {}).get(
-                "status"
-            )
-            vision_label = {
-                "completed": ", Kimi K3 visual review completed",
-                "not_configured": ", Kimi K3 visual review not configured",
-                "failed": ", Kimi K3 visual review unavailable",
-                "render_failed": ", CAD image rendering unavailable",
-            }.get(vision_status, "")
-            visible_prompt += (
-                f"\n\n📎 CAD reference: `{cad_reference['original_filename']}` "
-                f"({state_label}{vision_label}, id `{cad_reference['id'][:8]}`)"
-            )
+    if submission and submission.strip():
+        prompt = visible_prompt = submission.strip()
         storage.add_message(DB_PATH, conversation_id, "user", visible_prompt)
         messages = storage.list_messages(DB_PATH, conversation_id)
-
-        selection = storage.get_selection(DB_PATH, project_id, identity)
+        selection = storage.get_selection(DB_PATH, project_id, identity) if viewer_models else None
+        cad_reference = None
+        if channel and channel.key not in (None, "sample"):
+            cad_reference = storage.get_cad_reference(DB_PATH, project_id, channel.key)
+        # The established WIP compiler remains available to ARC modelers on explicit
+        # project requests. Merely opening a reference must never replace WIP.
+        create_wip = (
+            cad_reference is not None and project_role in MOD_ROLES
+            and identity is Identity.ARC and prompt.casefold().startswith("create arc wip")
+        )
+        if create_wip and ("ARC", CDEState.WIP.value) in storage.model_slots(DB_PATH, project_id):
+            st.error("ARC WIP already exists. Use the project model actions to manage it.")
+            return
+        if channel and not create_wip:
+            answer = generation_ui.design_message(channel, prompt)
+            if answer is not None:
+                storage.add_message(DB_PATH, conversation_id, "assistant", answer)
+                st.rerun()
         selected_slot = None
         if selection and selection.get("cde_state"):
             selected_slot = (
                 selection["model_kind"],
                 CDEState(selection["cde_state"]),
             )
-        if not cad_uploads and is_selected_element_delete_request(prompt):
+        if is_selected_element_delete_request(prompt):
             if selection is None or selected_slot not in viewer_models:
                 answer = (
-                    "## 删除未执行\n\n"
-                    "请先在当前 Viewer 模型中选中一个构件，再发送“删除这个构件”。"
+                    "## Nothing deleted\n\n"
+                    "Select an element in the viewer, then ask to delete it."
                 )
             else:
                 direct_status = None
@@ -1120,16 +1042,16 @@ def render_chat(
                         )
                     deleted = deletion["deleted"]
                     answer = (
-                        "## 构件已删除 ✅\n\n"
-                        f"- 模型：`{deletion['target_files'][0]}`\n"
-                        f"- 构件：`{deleted['ifc_type']}` · "
+                        "## Element deleted\n\n"
+                        f"- Model · `{deletion['target_files'][0]}`\n"
+                        f"- Element · `{deleted['ifc_type']}` · "
                         f"STEP `#{deleted['step_id']}`\n"
-                        f"- GlobalId：`{deleted['global_id']}`\n"
-                        f"- 名称：`{deleted['name']}`\n"
-                        f"- 产品数量：{deletion['product_count_before']} → "
+                        f"- GlobalId · `{deleted['global_id']}`\n"
+                        f"- Name · `{deleted['name']}`\n"
+                        f"- Product count · {deletion['product_count_before']} → "
                         f"{deletion['product_count_after']}\n"
-                        "- 校验：目标已移除，其余 IfcProduct 未改变，"
-                        "Viewer 模型版本已刷新。"
+                        "- Verified deletion. Other IfcProduct objects are unchanged. "
+                        "The viewer now has the updated model."
                     )
                 except Exception as exc:
                     if direct_status is not None:
@@ -1140,26 +1062,16 @@ def render_chat(
                         )
                     diagnostic = exception_diagnostic(exc)
                     answer = (
-                        "## 删除失败\n\n"
+                        "## Deletion failed\n\n"
                         + diagnostic_markdown(diagnostic)
                     )
             storage.add_message(DB_PATH, conversation_id, "assistant", answer)
             st.rerun()
 
-        if identity is Identity.ARC and cad_reference is None:
-            recent_references = storage.list_cad_references(
-                DB_PATH,
-                project_id,
-                conversation_id=conversation_id,
-                limit=1,
-            )
-            cad_reference = recent_references[0] if recent_references else None
-            if (
-                cad_reference is not None
-                and cad_reference["status"] == "conversion_required"
-            ):
+        if create_wip:
+            if cad_reference["analysis"].get("vision", {}).get("status") != "completed":
                 with st.status(
-                    "Retrying CAD conversion and waiting for Kimi",
+                    "Analyzing the selected drawing with Kimi",
                     expanded=True,
                 ) as retry_status:
                     def retry_event(
@@ -1167,7 +1079,7 @@ def render_chat(
                         message: str,
                         payload: dict,
                     ) -> None:
-                        del event, payload
+                        channel.status = "Kimi · Analyzing drawing"
                         retry_status.write(message)
 
                     cad_reference = reprocess_cad_reference(
@@ -1198,12 +1110,7 @@ def render_chat(
                 + "\n\n"
                 + reference_context,
             }
-        if (
-            cad_uploads
-            and cad_reference is not None
-            and identity is Identity.ARC
-            and project_role in MOD_ROLES
-        ):
+        if create_wip:
             with st.status(
                 "Automatically generating and validating ARC.ifc from CAD",
                 expanded=True,
@@ -1213,7 +1120,7 @@ def render_chat(
                     message: str,
                     payload: dict,
                 ) -> None:
-                    del event, payload
+                    channel.status = "ARC · Generating IFC"
                     automatic_status.write(message)
 
                 try:
@@ -1228,8 +1135,8 @@ def render_chat(
                     )
                 except Exception as exc:
                     failure = (
-                        "CAD 自动建模未生成 IFC。平台要求 Kimi K3 视觉分析、"
-                        f"矢量几何编译和 IFC 校验全部成功：{exc}"
+                        "No IFC generated. Kimi K3 analysis, vector geometry processing "
+                        f"and IFC validation must all succeed. {exc}"
                     )
                     storage.add_message(
                         DB_PATH,
@@ -1238,6 +1145,8 @@ def render_chat(
                         failure,
                     )
                     automatic_status.update(label="Automatic CAD generation failed")
+                    if channel:
+                        channel.status = "ARC · IFC generation failed"
                     st.error(failure)
                     return
 
@@ -1293,7 +1202,7 @@ def render_chat(
                     else "created a new WIP"
                 )
                 automatic_message = (
-                    "CAD 自动建模完成，无需人工选择。\n\n"
+                    "CAD model generated automatically.\n\n"
                     f"- ARC.ifc: {action}; generation "
                     f"{automatic_result.get('generation')}\n"
                     f"- Kimi K3 views: {', '.join(view_types) or 'unknown'}\n"
@@ -1309,8 +1218,8 @@ def render_chat(
                     f"- IFC entities: {verification.get('entity_count')}\n"
                     f"- Validation issues: {verification.get('validation_issue_count')}\n"
                     f"- Bounds: {verification.get('overall_bounds')}\n\n"
-                    "Kimi 负责视图与建筑语义；矢量算法负责坐标、尺寸、拓扑、"
-                    "宿主关系和 IFC 验证。"
+                    "Kimi classified the views and building features. Geometry tools checked "
+                    "coordinates, dimensions, topology, host relationships and the IFC file."
                 )
                 storage.add_message(
                     DB_PATH,
@@ -1319,6 +1228,7 @@ def render_chat(
                     automatic_message,
                 )
                 automatic_status.update(label="Automatic CAD generation completed")
+            st.session_state.viewer_model_override = {"project_id": project_id, "slots": [("ARC", CDEState.WIP.value)]}
             st.rerun()
         slot_records = storage.model_slots(DB_PATH, project_id)
         viewer_snapshot = tuple(
@@ -1376,11 +1286,24 @@ def render_chat(
                 event_queue.put((event, message, payload))
 
             def render_runtime_event(event: str, message: str) -> None:
+                if channel:
+                    channel.status = {
+                        "tool_dispatched": "Agent · Tool dispatched",
+                        "model_failed": "Agent · Model request failed",
+                        "tool_failed": "Agent · Tool failed",
+                        "tool_completed": "Agent · Tool completed",
+                        "agent_started": "Agent started",
+                        "model_started": "Agent reasoning",
+                        "tool_started": "Agent running a tool",
+                        "task_started": "Discipline agent working",
+                        "agent_completed": "Agent finished",
+                        "agent_failed": "Agent failed",
+                    }.get(event, channel.status)
                 icon = {
                     "agent_started": "▶️",
-                    "task_started": "??",
-                    "task_completed": "?",
-                    "task_failed": "?",
+                    "task_started": "▶",
+                    "task_completed": "✓",
+                    "task_failed": "✕",
                     "task_partial": "⚠️",
                     "model_started": "🧠",
                     "model_completed": "✓",
@@ -1546,12 +1469,21 @@ def main() -> None:
     project_id = render_project_menu()
     project_role = render_sidebar(project_id)
     if project_id is None:
-        st.title("Agentic BIM Common Data Environment Platform")
-        st.info("Create the first project from the menu in the top-left corner.")
+        heading, control = st.columns([5, 1], vertical_alignment="center")
+        heading.title("Agentic BIM Common Data Environment Platform")
+        with control:
+            channel = generation_ui.toggle(None, project_role)
+        workspace, chat = st.columns([2.15, 1], gap="medium")
+        with workspace:
+            generation_ui.show_drawing(channel, viewer_url(str(DB_PATH)), "sample")
+        with chat:
+            generation_ui.standalone_chat(channel)
         return
     identity = ROLE_PROFILES[project_role].identity
     project = storage.get_project(DB_PATH, project_id)
-    top_left, top_middle = st.columns([2, 2])
+    top_left, top_middle, control = st.columns([4, 3, 1.6], vertical_alignment="center")
+    with control:
+        channel = generation_ui.toggle(project_id, project_role)
     top_left.markdown(f"### {project['name']}")
     top_middle.caption(
         f"Current role: {ROLE_PROFILES[project_role].label} · {project_role.value}"
@@ -1562,13 +1494,15 @@ def main() -> None:
             '<span class="viewer-column-marker"></span>',
             unsafe_allow_html=True,
         )
-        viewer_models = render_viewer(project_id, identity, project_role)
+        viewer_models = render_viewer(project_id, identity, project_role, channel)
+        selected = st.session_state.get(f"viewer-models-{project_id}-{project_role.value}")
+        drawing = channel if isinstance(selected, str) and channel.key == selected else None
     with chat_column:
         st.markdown(
             '<span class="chat-column-marker"></span>',
             unsafe_allow_html=True,
         )
-        render_chat(project_id, project_role, viewer_models)
+        render_chat(project_id, project_role, viewer_models, drawing)
 
 
 if __name__ == "__main__":

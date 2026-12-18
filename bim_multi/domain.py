@@ -178,7 +178,7 @@ def _modeler_policy(role: ProjectRole) -> str:
     identity, category, query, property_edit, geometry_edit = MOD_ROLE_DETAILS[role]
     discipline = identity.value
     cad_reference = (
-        "Attach a DWG reference in chat for audited CAD-based generation. "
+        "Upload a DWG in Project files and select it in the viewer for audited CAD-based generation. "
         if identity is Identity.ARC
         else ""
     )
@@ -208,7 +208,7 @@ def _modeler_policy(role: ProjectRole) -> str:
 
 def _checker_policy(role: ProjectRole, discipline: str) -> str:
     cad_reference = (
-        " Attach a DWG reference in chat for audited CAD-based generation."
+        " Upload a DWG in Project files and select it in the viewer for audited CAD-based generation."
         if discipline == "ARC"
         else ""
     )
@@ -224,7 +224,7 @@ def _checker_policy(role: ProjectRole, discipline: str) -> str:
 
 def _lead_policy(role: ProjectRole, discipline: str) -> str:
     cad_reference = (
-        " Attach a DWG reference in chat for audited CAD-based generation."
+        " Upload a DWG in Project files and select it in the viewer for audited CAD-based generation."
         if discipline == "ARC"
         else ""
     )

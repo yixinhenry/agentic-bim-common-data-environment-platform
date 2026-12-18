@@ -18,9 +18,9 @@ and a common data environment with WIP, Shared, Published, and Archived states.
 | Capability | What you can do |
 | --- | --- |
 | IFC query and editing | Ask about model elements, inspect properties and relationships, and request changes through discipline agents. Viewer selections provide GlobalId and STEP-id context. |
-| Model viewing and coordination | View individual discipline models or federated models in an interactive 3D viewer. Manage WIP, Shared, Published, and Archived models through role-controlled actions. |
+| Model viewing and coordination | Inspect discipline and federated IFC models in 2D or 3D. Manage WIP, Shared, Published, and Archived models through role-controlled actions. |
 | Clash detection | Identify cross-discipline clash candidates using world-coordinate axis-aligned bounding boxes, record deduplicated issues, and link remediation tasks. Candidates require review. |
-| CAD-to-IFC generation | Attach a DWG reference in an ARC conversation and request an architectural IFC model from supported drawing evidence. Optional Kimi visual analysis enriches CAD interpretation. |
+| CAD-to-IFC generation | Upload a DWG or DXF under Project files as an ARC role and generate an IFC study or an architectural WIP model. Optional Kimi visual analysis enriches CAD interpretation. |
 | Natural-language modeling | Create an initial ARC, STR, or MEP IFC model from a written request, then continue with model-edit tasks. Generated IFC files undergo geometry and relationship checks before WIP registration. |
 | Collaboration and project records | Use separate role conversations, delegated task status, notifications, and audit records. Optional Cost.csv and Schedule.csv support summary, query, and IFC mapping. |
 
@@ -28,9 +28,19 @@ and a common data environment with WIP, Shared, Published, and Archived states.
 
 ### CAD reference to IFC
 
-Attach a DWG drawing in an ARC team conversation and describe the model to create.
-The import pipeline combines drawing geometry with supported semantic evidence;
-uncertain or unsupported geometry remains subject to review.
+Choose **Example · HK18 typical housing floor** in the viewer, or use an ARC role
+to upload a DWG or DXF under **Project → Project files** and select **Save drawing**.
+Enable **Visualize generation** to see agent activity, routing and clash checks
+as the model takes shape. Try this request in chat.
+
+```text
+Route ventilation, water and power to all flats, resolve clashes and build
+a 12-storey federated model at 3.3 m per level.
+```
+
+Use **2D** or **3D** to inspect the result. Select **ARC**, **MEP** or **Federated**
+before exporting IFC. The study leaves project WIP and issue records unchanged.
+See [live generation](docs/model-generation.md#visualize-generation) for scope and limitations.
 
 ### Natural-language model creation
 
@@ -92,10 +102,11 @@ Create a 12 m by 8 m, two-storey architectural model with 3.2 m storey heights
 and 200 mm walls from zero.
 ```
 
-To use a CAD reference, attach one `.dwg` file in the ARC chat and request:
+For an audited ARC WIP model, select a saved CAD drawing as an ARC modeler
+with an empty ARC WIP slot. Start the request with `Create ARC WIP` as shown below.
 
 ```text
-Use the attached ground-floor drawing to create ARC.ifc. Use 3.3 m walls
+Create ARC WIP from the selected ground-floor drawing. Use 3.3 m walls
 and omit furniture. Identify any assumptions that need review.
 ```
 
@@ -119,6 +130,7 @@ Run the automated checks from the repository root with the virtual environment a
 
 ```bash
 python -m pytest -q
+node --test viewer/scripts/generation-motion.test.mjs
 ```
 
 The platform uses Streamlit, LangGraph/LangChain, IfcOpenShell/ifcMCP, and a

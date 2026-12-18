@@ -1,0 +1,331 @@
+@import "./viewer-toolbar.css";
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html,
+body,
+main {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+body {
+  background: #fff;
+  color: #1c3547;
+  font:
+    13px/1.5 system-ui,
+    "Microsoft YaHei",
+    sans-serif;
+}
+main {
+  display: flex;
+  flex-direction: column;
+}
+footer {
+  padding: 10px 12px;
+}
+.statusrow,
+#activity,
+#key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#stage {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  overflow: hidden;
+  background:
+    radial-gradient(#d9e3e9 0.7px, transparent 0.9px) center/18px 18px,
+    #f6f9fb;
+}
+canvas,
+#agents {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+canvas {
+  cursor: grab;
+}
+canvas:active {
+  cursor: grabbing;
+}
+
+#agents,
+#tag,
+#live,
+#key {
+  pointer-events: none;
+}
+#tag {
+  position: absolute;
+  left: 15px;
+  top: 13px;
+  display: grid;
+  max-width: 46%;
+  font-size: 12px;
+  text-shadow:
+    0 0 4px white,
+    0 0 8px white;
+}
+#tag b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#stat,
+#detail,
+#project {
+  color: #62778a;
+  font-size: 12px;
+}
+#tools {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  display: grid;
+  gap: 4px;
+}
+#tools button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  padding: 0;
+}
+svg {
+  width: 17px;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  fill: none;
+}
+#key,
+#live {
+  position: absolute;
+  bottom: 12px;
+  background: #ffffffee;
+  border: 1px solid #dfebef;
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+#live {
+  right: 12px;
+  max-width: 55%;
+  color: #1360a8;
+}
+#key {
+  left: 12px;
+  gap: 13px;
+}
+#key i {
+  display: inline-block;
+  width: 13px;
+  height: 3px;
+  margin: 0 4px 3px 0;
+  border-radius: 3px;
+}
+#loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  background: #f6f9fbde;
+  padding: 25px;
+}
+footer {
+  border-top: 1px solid #dce4ea;
+}
+.statusrow {
+  min-height: 30px;
+}
+#phase {
+  font-weight: 600;
+}
+#detail {
+  flex: 1;
+}
+#export {
+  font-size: 12px;
+  color: #145b9c;
+}
+#activity {
+  position: relative;
+  padding-top: 6px;
+  justify-content: space-between;
+}
+#workers {
+  display: flex;
+  gap: 9px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #405766;
+}
+#workers span {
+  border-left: 3px solid var(--ink);
+  padding-left: 6px;
+}
+#history summary {
+  color: #175591;
+  cursor: pointer;
+  font-size: 12px;
+}
+#entries {
+  position: absolute;
+  bottom: 25px;
+  right: 0;
+  max-height: 230px;
+  overflow: auto;
+  list-style: none;
+  padding: 8px 12px;
+  margin: 0;
+  background: #fff;
+  box-shadow: 0 4px 22px #17255424;
+  border: 1px solid #dce4ea;
+  border-radius: 8px;
+  font-size: 12px;
+  z-index: 2;
+}
+#entries li {
+  padding: 4px 0;
+}
+#phase[data-state="running"]::before {
+  content: "";
+  display: inline-block;
+  border-radius: 50%;
+  width: 8px;
+  height: 8px;
+  background: #14936e;
+  margin-right: 7px;
+}
+#phase[data-state="failed"] {
+  color: #b32b38;
+}
+.pointer {
+  transition: transform 0.14s ease-out;
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: flex-start;
+  color: white;
+  filter: drop-shadow(0 2px 3px #183c542e);
+  transform-origin: top left;
+}
+.pointer svg {
+  width: 18px;
+  height: 21px;
+  stroke: white;
+  fill: var(--ink);
+}
+.pointer span {
+  white-space: nowrap;
+  display: block;
+  background: var(--ink);
+  border-radius: 2px 6px 6px 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  margin: 14px 0 0 -4px;
+}
+@media (max-width: 620px) {
+  header {
+    gap: 6px;
+    padding: 8px;
+  }
+  #detail {
+    font-size: 11px;
+  }
+
+  .switch button {
+    padding: 0 8px;
+  }
+}
+
+#workflow {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 5px;
+}
+#workflow span {
+  flex: 1;
+  color: #728598;
+  border-top: 3px solid #e2eaf0;
+  font-size: 11px;
+  padding: 4px 0 0;
+  white-space: nowrap;
+}
+#workflow .done {
+  border-color: #51a799;
+  color: #33695f;
+}
+#workflow [aria-current] {
+  border-color: #266bd4;
+  color: #174f9f;
+  font-weight: 650;
+}
+#history summary {
+  white-space: nowrap;
+}
+.pointer.drawing {
+  transition: transform 60ms linear;
+}
+.pointer.drawing::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink);
+  background: #ffffff90;
+}
+@media (max-width: 680px) {
+  #workflow span {
+    font-size: 0;
+  }
+  #workflow {
+    margin-bottom: 2px;
+  }
+  #workers {
+    gap: 5px;
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pointer,
+  .pointer.drawing {
+    transition: none;
+  }
+}
+
+#workers .thinking::after {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 0 2px 6px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #workers .thinking::after {
+    animation: pending 1.2s ease-in-out infinite alternate;
+  }
+  @keyframes pending {
+    from {
+      opacity: 0.2;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
