@@ -105,6 +105,17 @@ const toolbar = makeToolbar({
   },
 });
 const plan = makePlan($("plan"), focus, motion);
+const fixedButton = document.createElement("button");
+fixedButton.id = "fixed";
+fixedButton.textContent = "Structure";
+fixedButton.hidden = true;
+fixedButton.setAttribute("aria-pressed", "true");
+fixedButton.onclick = () => {
+  const enabled = fixedButton.getAttribute("aria-pressed") !== "true";
+  fixedButton.setAttribute("aria-pressed", String(enabled));
+  plan.toggleFixed(enabled);
+};
+document.querySelector("header .tools").before(fixedButton);
 async function request(extra = "", post = false) {
   const response = await fetch("/preview?version=" + version + extra, {
     method: post ? "POST" : "GET",
@@ -174,20 +185,28 @@ function workflow() {
   const track = $("workflow");
   track.hidden = !live?.events.length;
   if (track.hidden) return;
-  const phases = [
-    ["Survey", /Mapping|Finding/],
-    ["2D routing", /Designing/],
-    ["Architecture", /Building IFC/],
-    ["3D services", /Placing/],
-    ["Clashes", /Checking MEP/],
-    ["Review", /Reviewing/],
-    ["Levels", /Building upper/],
-    ["IFC", /Verifying/],
-  ].filter(
-    ([name]) =>
-      (live.mode === "mep" || ["Architecture", "Review", "Levels", "IFC"].includes(name)) &&
-      (name !== "Levels" || live.storeys > 1),
-  );
+  const phases =
+    live.mode === "layout"
+      ? [
+          ["Structure", /Reading/],
+          ["Layout", /Adjusting/],
+          ["Openings", /Checking/],
+          ["Review", /ready/],
+        ]
+      : [
+          ["Survey", /Mapping|Finding/],
+          ["2D routing", /Designing/],
+          ["Architecture", /Building IFC/],
+          ["3D services", /Placing/],
+          ["Clashes", /Checking MEP/],
+          ["Review", /Reviewing/],
+          ["Levels", /Building upper/],
+          ["IFC", /Verifying/],
+        ].filter(
+          ([name]) =>
+            (live.mode === "mep" || ["Architecture", "Review", "Levels", "IFC"].includes(name)) &&
+            (name !== "Levels" || live.storeys > 1),
+        );
   const index = phases.findIndex(([, re]) => re.test(live.phase));
   const key = live.mode + phases.length + live.state + index;
   if (track.dataset.key === key) return;
@@ -234,9 +253,13 @@ function update() {
   const has3d = !!(live?.slab || live?.walls.length || live?.placed.length);
   const mep = !!(view === "3d" ? live?.placed.length : live?.routes.length);
   if (followLayers || !mep) layer = mep ? "both" : "arc";
-  $("export").hidden = !complete;
+  const editing = live?.mode === "layout";
+  const accepted = !!data.layout && (!live || (editing && live.state !== "running"));
+  $("json").hidden = !accepted;
+  $("export").hidden = !(complete || accepted);
   $("export").textContent =
     "Export " + { arc: "ARC", mep: "MEP", both: "Federated" }[layer] + " IFC";
+  if (accepted) $("export").textContent = "Plan IFC";
   $("key").hidden = layer === "arc";
   const start = view === "2d" ? 1 : 0;
   const options = [];
@@ -252,6 +275,57 @@ function update() {
   });
   redraw();
   activity();
+  const fixed = data.structure;
+  fixedButton.hidden = !fixed || view !== "2d" || (!!live && !editing);
+  $("layout-note").hidden = true;
+  if (!fixedButton.hidden) {
+    const n = fixed.columns.length,
+      m = fixed.cores.length;
+    fixedButton.title =
+      "Show or hide locked geometry · " +
+      (fixed.layers.join(", ") || "No structural layer") +
+      " · " +
+      fixed.grid.length +
+      " grid lines";
+    $("stat").textContent =
+      n || m || fixed.grid.length
+        ? n +
+          (fixed.demo ? " demo" : "") +
+          " columns · " +
+          m +
+          (m === 1 ? " core region · " : " core regions · ") +
+          fixed.grid.length +
+          " grid lines"
+        : "No structural annotations";
+    if (data.layout?.missing?.length) {
+      $("layout-note").textContent = "No linked door · " + data.layout.missing.join(", ");
+      $("layout-note").hidden = false;
+    }
+    if (editing || data.layout) {
+      const info = data.layout;
+      const summary = [];
+      if (info) {
+        const metric = data.ifc_floor ? "Room area SD" : "Zone area SD";
+        summary.push(metric + " " + info.previousSpread + " → " + info.spread + " m²");
+        const widths =
+          info.corridors[0].sides ||
+          Object.fromEntries(info.corridors.map((c) => [c.id.at(-1), c.width]));
+        summary.push(
+          "Clear widths · " +
+            Object.entries(widths)
+              .map(([s, v]) => s + " " + v)
+              .join(" / ") +
+            " m",
+        );
+      }
+      status(live?.phase || "Layout study", summary.join("   ·   "), live?.state);
+      return;
+    }
+    if (data.automatic) {
+      status("2D plan", "Try “Balance flat areas” or “Enlarge E05 by 3 m²” in chat.");
+      return;
+    }
+  }
   $("stat").textContent = live
     ? engine +
       " · " +
@@ -327,7 +401,7 @@ function accept(message) {
     $("name").textContent = data.name;
     $("loading").hidden = true;
     switchView("2d");
-    plan.setData(data);
+    plan.setData(data, live?.mode === "layout");
   }
   if (followView && view === "2d" && (live?.slab || live?.walls.length)) switchView("3d");
   const command = message.view;
@@ -366,22 +440,28 @@ async function sync() {
     }
   }
 }
-$("export").onclick = async () => {
-  $("export").disabled = true;
-  const group = layer;
+$("json").onclick = () => download("json", $("json"));
+$("export").onclick = () => download($("json").hidden ? layer : "plan", $("export"));
+async function download(group, button) {
+  button.disabled = true;
   try {
     const response = await request("&export=" + group, true);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(await response.blob());
-    a.download = "Study-" + group + ".ifc";
+    a.download =
+      group === "json"
+        ? "Layout.json"
+        : group === "plan"
+          ? "Layout.ifc"
+          : "Study-" + group + ".ifc";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   } catch (error) {
     status("Export failed", error.message);
   } finally {
-    $("export").disabled = false;
+    button.disabled = false;
   }
-};
+}
 new ResizeObserver(() => {
   if (view === "2d") plan.resize();
   else model?.resize();

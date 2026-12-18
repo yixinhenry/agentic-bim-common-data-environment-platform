@@ -20,6 +20,7 @@ and a common data environment with WIP, Shared, Published, and Archived states.
 | IFC query and editing | Ask about model elements, inspect properties and relationships, and request changes through discipline agents. Viewer selections provide GlobalId and STEP-id context. |
 | Model viewing and coordination | Inspect discipline and federated IFC models in 2D or 3D. Manage WIP, Shared, Published, and Archived models through role-controlled actions. |
 | Clash detection | Identify cross-discipline clash candidates using world-coordinate axis-aligned bounding boxes, record deduplicated issues, and link remediation tasks. Candidates require review. |
+| [Floor layout studies](docs/model-generation.md#floor-layout-studies) | Redistribute area between adjacent rooms, move partitions and entrances, and adjust corridor widths in chat. Inspect the fixed structure and export a 2D IFC4 plan or JSON. |
 | CAD-to-IFC generation | Upload a DWG or DXF under Project files as an ARC role and generate an IFC study or an architectural WIP model. Optional Kimi visual analysis enriches CAD interpretation. |
 | Natural-language modeling | Create an initial ARC, STR, or MEP IFC model from a written request, then continue with model-edit tasks. Generated IFC files undergo geometry and relationship checks before WIP registration. |
 | Collaboration and project records | Use separate role conversations, delegated task status, notifications, and audit records. Optional Cost.csv and Schedule.csv support summary, query, and IFC mapping. |

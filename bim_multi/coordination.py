@@ -185,6 +185,10 @@ def _is_hk18(points, bounds):
 
 def read_scene(path: Path, name: str, analysis: dict | None = None) -> dict:
     """Extract the actual CAD linework, without the semantic candidate count limit."""
+    from .layout_structure import StructureScan
+    from .layout_structure import category as structure_kind
+
+    structure = StructureScan()
     doc, _ = read_dxf(path)
     analysis = analysis or {}
     scale = analysis.get("unit_scale_to_metres") or _unit_info(doc, 0)[1]
@@ -202,19 +206,45 @@ def read_scene(path: Path, name: str, analysis: dict | None = None) -> dict:
         return result
 
     points = {}
+    entry_widths = {}
     for ent in entities:
         if ent.dxftype() == "INSERT":
             match = re.fullmatch(r"(?:RISER_|DOOR_ENTRY_)([A-Z]+\d+)", ent.dxf.name)
             if match:
                 points[match[1]] = xy(tuple(ent.dxf.insert))
+                if ent.dxf.name.startswith("DOOR_ENTRY_"):
+                    for primitive in ent.virtual_entities():
+                        if primitive.dxftype() == "ARC":
+                            entry_widths[match[1]] = round(
+                                primitive.dxf.radius * scale, 5
+                            )
+                            break
     lines, edges, texts, zones = [], [], [], []
     footprint = None
-    for index, (ent, layer) in enumerate(_expanded_entities(entities)):
+
+    def primitives():
+        for entry in entities:
+            # A nested block can carry structural meaning even when its lines use layer 0.
+            block = entry.dxf.name if entry.dxftype() == "INSERT" else ""
+            for primitive, layer in _expanded_entities([entry]):
+                yield (
+                    primitive,
+                    block
+                    if structure_kind(block) and not structure_kind(layer)
+                    else layer,
+                )
+
+    for index, (ent, layer) in enumerate(primitives()):
         if index >= 50000 or len(lines) > 80000:
             raise ValueError(
                 "Plan too large for interactive preview. Isolate one floor."
             )
-        if ent.dxftype() == "TEXT":
+        if ent.dxftype() in ("TEXT", "MTEXT"):
+            structure.labels.append(
+                (*xy(tuple(ent.dxf.insert)), str(ent.dxf.text).strip())
+            )
+            if ent.dxftype() == "MTEXT":
+                continue
             if len(texts) < 400:
                 texts.append(
                     [
@@ -241,6 +271,7 @@ def read_scene(path: Path, name: str, analysis: dict | None = None) -> dict:
                 else:
                     zones.append(list(poly.bounds))
             continue
+        structure.add(layer, pairs)
         wall = bool(_WALL_LAYER.search(layer))
         category = "wall" if wall else ("shaft" if layer == "A-RISER" else "detail")
         for a, b in pairs:
@@ -301,6 +332,8 @@ def read_scene(path: Path, name: str, analysis: dict | None = None) -> dict:
     ]
     return dict(
         name=name,
+        entry_widths=entry_widths,
+        structure=structure.finish(walls, zones, auto),
         bounds=bounds,
         lines=lines,
         texts=texts,

@@ -29,6 +29,35 @@ Select a model or federation from the project selector. **ARC**, **STR**, **MEP*
 
 Plans are computed on demand. The viewer caches up to six discipline and storey combinations with a shared limit of 480,000 edges. Changing model revisions clears the in-view cache. The server streams model files and caches the compact selection metadata of up to three large models. The first pick on a large model can take several seconds.
 
+## Floor layout studies
+
+Open **Example · HK18 typical housing floor**. To study a project IFC, use an ARC role with WIP access and choose **IFC layout · ARC WIP** in the same selector. The regular IFC view remains available. An optional IFC placed in the local data directory under `layout_examples/` appears as a local example in standalone mode and for ARC project roles. Only put files there that those users may see.
+
+**Structure** toggles the amber overlay. Hiding the overlay keeps all constraints active. **Visualize generation** shows the current tool, intermediate geometry and activity. Leave it off to see the accepted result directly. Blue zones changed in the latest operation. Dashed grey lines indicate previous door positions.
+
+Try these prompts individually in the HK18 study.
+
+- “Identify the fixed columns and core.”
+- “Balance flat areas while keeping the core fixed.”
+- “Enlarge N01 by 4 m².”
+- “Move the N01 door north by 30 cm.”
+- “Widen the east corridor to 2.4 m.”
+- “Undo” or “Reset layout.”
+
+The local parser handles common Chinese and English edits. The configured text model can classify additional wording into a limited set of layout actions. Geometry comes from the drawing and the local solver. This flow does not call the CAD vision service. An unspecified room increase or decrease uses 5%. An unspecified corridor widening adds 0.30 m. These are study settings, not regulatory limits.
+
+### Geometry and scope
+
+- HK18 uses the 18 annotated **flat** zones, entrance blocks and plumbing markers. The solver moves shared partitions within a row and preserves the outer strip at windows. It measures gross zone areas clipped to the outline. Interior fixtures are schematic. CAD recognition uses layer and block labels, closed outlines and lift/stair evidence. HK18 lacks a column layer. Four demo columns and their axes come from the corners of the detected lift-bank walls. They require structural verification. Arbitrary unannotated CAD needs a room mapping before editing.
+- The IFC adapter chooses the storey containing the most spaces. It targets straight, axis-aligned walls, rectangular rooms and a single named corridor with space boundaries, hosted openings and consistent room labels. It estimates room area from orthogonal extents less column footprints. It identifies columns and grid axes from the IFC objects, fixes walls marked load-bearing and uses their connected envelopes as core regions. Grid or column objects are optional. Without marked core walls, corridor dimensions refer to the whole corridor span. Exit spaces stay fixed. The viewer flags rooms with no linked entrance.
+- Balancing reduces differences within connected groups of rooms with movable shared walls. The footer reports the population standard deviation of room or zone areas in m². The model can retain a spread when groups cannot exchange area. Edits affect the typical floor in the current viewer session. A new layout supersedes the previous 3D study. Export before changing the drawing or role. The source file and WIP stay unchanged.
+
+### Exchange for downstream checks
+
+**Plan IFC** downloads a single-storey IFC4 study. Geometry uses 2D polylines in the Plan / FootPrint context in metres. The file contains IfcSpace footprints, IfcWall outlines, IfcColumn footprints, door opening segments with OverallWidth and IfcRelSpaceBoundary links to rooms and corridors. Core and grid overlays are IfcAnnotation geometry. The IFC adapter preserves source space, door and column GlobalIds. A split wall can have multiple profiles referencing the same source STEP ID. The study is a derived floor plan without 3D bodies.
+
+**JSON** downloads the same accepted plan as `layout/1`. Coordinates use the source XY frame in metres. Use `spaces`, `corridors`, `walls`, `fixed` and `outline`. A space has a `shape` ring and optional `holes`. The IFC adapter lists `doors` separately. In HK18 each flat carries its own `door`, `width` and `wing`. A downstream checker can return stable room IDs and requested dimensional changes to the layout tools. Fire-code checks and automated compliance corrections are outside this release.
+
 ## DWG reference generation
 
 Save a DWG under **Project → Project files** and select it in the viewer. For the audited ARC WIP workflow, an ARC modeler with an empty WIP slot can send “Create ARC WIP from the selected drawing” in chat. This uses Kimi visual analysis and the project IFC compiler. Ordinary design requests create studies that can be exported separately.

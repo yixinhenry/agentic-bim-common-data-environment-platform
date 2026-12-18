@@ -705,6 +705,14 @@ def render_viewer(
     render_model_actions(project_id, project_role)
     choices = model_choices(project_id, project_role)
     drawings = generation_ui.drawings(project_id, project_role)
+    if (("ARC", CDEState.WIP),) in choices and identity is Identity.ARC:
+        arc = storage.model_slots(DB_PATH, project_id)[("ARC", CDEState.WIP.value)]
+        path = Path(arc["path"])
+        drawings[f"layout-{path.stat().st_mtime_ns}"] = {
+            "layout_path": path, "original_filename": arc["original_filename"],
+        }
+    if identity is Identity.ARC:
+        drawings.update(generation_ui.local_layouts())
     options = [*choices, *drawings, "sample"]
     selector_key = f"viewer-models-{project_id}-{project_role.value}"
     override = st.session_state.pop("viewer_model_override", None)
@@ -723,6 +731,10 @@ def render_viewer(
             return "Example · HK18 typical housing floor"
         if item in drawings:
             record = drawings[item]
+            if record.get("example"):
+                return f"IFC layout · {record['original_filename']}"
+            if "layout_path" in record:
+                return f"IFC layout · ARC WIP · {record['original_filename']}"
             return f"CAD · {record['original_filename']} · {item[:6]}"
         return "IFC · " + _choice_label(item)
 
@@ -975,7 +987,7 @@ def render_chat(
         )
     else:
         submission = st.chat_input(
-            "Describe the building, storeys and MEP needs" if channel else "Enter a natural-language task",
+            "Adjust a room, move a door or describe a building" if channel else "Enter a natural-language task",
             key=f"chat-{project_id}-{project_role.value}",
         )
     if submission and submission.strip():
@@ -984,7 +996,7 @@ def render_chat(
         messages = storage.list_messages(DB_PATH, conversation_id)
         selection = storage.get_selection(DB_PATH, project_id, identity) if viewer_models else None
         cad_reference = None
-        if channel and channel.key not in (None, "sample"):
+        if channel and channel.key not in (None, "sample") and not channel.key.startswith("layout-"):
             cad_reference = storage.get_cad_reference(DB_PATH, project_id, channel.key)
         # The established WIP compiler remains available to ARC modelers on explicit
         # project requests. Merely opening a reference must never replace WIP.
@@ -1476,7 +1488,8 @@ def main() -> None:
             channel = generation_ui.toggle(None, project_role)
         workspace, chat = st.columns([2.15, 1], gap="medium")
         with workspace:
-            generation_ui.show_drawing(channel, viewer_url(str(DB_PATH)), "sample")
+            sample, reference = generation_ui.local_example()
+            generation_ui.show_drawing(channel, viewer_url(str(DB_PATH)), sample, reference)
         with chat:
             generation_ui.standalone_chat(channel)
         return

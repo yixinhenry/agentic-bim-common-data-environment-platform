@@ -1,3 +1,4 @@
+import { layoutOverlay } from "./layout-overlay.js";
 import { colors } from "./viewer-toolbar.js";
 import { partialPath } from "./generation-motion.js";
 export function limits(data) {
@@ -7,7 +8,8 @@ export function limits(data) {
 
 const axes = { str: "#b45a12", wall: "#243d4c", detail: "#71909d", shaft: "#ae5609" };
 export function makePlan(canvas, focus = () => {}, motion, onPick) {
-  let selected;
+  let selected,
+    showFixed = true;
   const ctx = canvas.getContext("2d");
   let data, extent, width, height, scale, pan, zoom, start, layout, paths, live;
 
@@ -166,12 +168,15 @@ export function makePlan(canvas, focus = () => {}, motion, onPick) {
     ctx.restore();
     if (layout !== "mep") {
       for (const [x, y, text, h] of data.texts) {
+        if (data.layout && (/^[NESW]\d\d$/.test(text) || /BED$/.test(text))) continue;
         if (h * scale < 5 && !/^[NESW]\d\d$/.test(text)) continue;
         ctx.fillStyle = "#203b4f";
         ctx.font = "600 " + Math.max(8, Math.min(30, scale * h * 1.23)) + "px system-ui";
         ctx.fillText(text, ...xy([x, y]));
       }
     }
+    if (layout !== "mep" && (!live || live.mode === "layout"))
+      layoutOverlay(ctx, xy, scale, data, showFixed);
     if (live?.routes.length && layout !== "arc") {
       services();
       if (layout === "mep") markTerminals();
@@ -237,6 +242,10 @@ export function makePlan(canvas, focus = () => {}, motion, onPick) {
   };
   return {
     setData,
+    toggleFixed(enabled) {
+      showFixed = enabled;
+      draw();
+    },
     reset,
     resize,
     highlight(hit) {

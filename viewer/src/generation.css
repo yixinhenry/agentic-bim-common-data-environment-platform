@@ -68,7 +68,8 @@ canvas:active {
 #tag {
   position: absolute;
   left: 15px;
-  top: 13px;
+  top: 5px;
+  line-height: 14px;
   display: grid;
   max-width: 46%;
   font-size: 12px;
@@ -308,5 +309,46 @@ footer {
     to {
       opacity: 1;
     }
+  }
+}
+
+#fixed,
+#json {
+  font-size: 12px;
+}
+#fixed[aria-pressed="true"] {
+  background: #fff8ed;
+  border-color: #e8cba1;
+  color: #89511e;
+}
+#fixed::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border: 1px solid currentColor;
+  margin-right: 6px;
+  background: #ebb766;
+}
+#layout-note {
+  position: absolute;
+  left: 12px;
+  bottom: 7px;
+  background: #fff9ebf5;
+  color: #814709;
+  border-radius: 5px;
+  padding: 4px 8px;
+  font-size: 11px;
+  pointer-events: none;
+}
+#phase[data-state="failed"] {
+  color: #a23436;
+}
+@media (max-width: 550px) {
+  .statusrow {
+    flex-wrap: wrap;
+  }
+  #detail {
+    min-width: 140px;
   }
 }

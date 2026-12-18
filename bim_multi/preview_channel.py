@@ -19,6 +19,8 @@ class PreviewChannel:
         self.token = secrets.token_urlsafe(32)
         self.key = self.scene = self.source = None
         self.version = self.revision = 0
+        self._base = self._draft = None
+        self._changes = deque([{}], maxlen=20)
         self._brief = None
         self._status = ""
         self._changed = threading.Condition()
@@ -49,6 +51,7 @@ class PreviewChannel:
         if self._job:
             self._job.set()
         self._job = self._result = self._live = self._view = None
+        self._draft = None
         self.version += 1
         self._notify()
 
@@ -57,7 +60,9 @@ class PreviewChannel:
             self._discard()
             self._brief = None
             self.key = key
-            self.scene = self.source = scene
+            self._base = self.scene = self.source = scene
+            self._changes.clear()
+            self._changes.append({})
             self._status = ""
 
     def select_models(self, slots):
@@ -83,6 +88,8 @@ class PreviewChannel:
         """Change the live overlay without replacing the study or cancelling work."""
         with self._changed:
             if visible != self._visible:
+                if self._draft is not None:
+                    self.version += 1
                 self._visible = visible
                 self._notify()
 
@@ -108,7 +115,9 @@ class PreviewChannel:
                 "model": config.MODEL_NAME if self._factory else None,
             }
             if str(self.version) != known_version:
-                data["scene"] = self.source
+                data["scene"] = (
+                    self._draft if self._visible and self._draft else self.source
+                )
             if after != self.revision or "scene" in data:
                 live = self._live
                 if not self._visible and live and live["state"] != "complete":
@@ -148,8 +157,37 @@ class PreviewChannel:
                 "停止建模",
                 "取消生成",
             }:
+                layout = self._live["mode"] == "layout"
                 self.cancel(version)
-                return "Generation stopped. The partial model is still visible."
+                return (
+                    "Layout edit cancelled. The last accepted plan is unchanged."
+                    if layout
+                    else "Generation stopped. The partial model is still visible."
+                )
+        from .layout_commands import parse_layout
+
+        def choose(*args):
+            self.status = "Layout · Interpreting the request"
+            tool = self._factory()
+            try:
+                return tool(*args)
+            finally:
+                tool.close()
+                self.status = ""
+
+        aliases = {
+            str(v["number"]): k
+            for k, v in self.source.get("ifc_floor", {}).get("spaces", {}).items()
+            if v["role"] == "room"
+        }
+        command = parse_layout(
+            prompt,
+            choose if self._factory else None,
+            editing=len(self._changes) > 1,
+            aliases=aliases,
+        )
+        if command:
+            return self._layout(version, command)
         if not self._factory:
             return "Set DEEPSEEK_API_KEY to use live design agents."
         self.status = "Planner · Interpreting your request"
@@ -205,6 +243,184 @@ class PreviewChannel:
                 f"{detail}"
             )
 
+    @staticmethod
+    def _new_live(mode, storeys, height):
+        return dict(
+            mode=mode,
+            storeys=storeys,
+            height=height,
+            built=1,
+            state="running",
+            phase="Reading constraints" if mode == "layout" else "Starting agents",
+            agents={},
+            events=deque(maxlen=384),
+            rejected={},
+            slabProfile=None,
+            walls=[],
+            wallAgents=[],
+            slab=False,
+            routes=[],
+            placed=[],
+            step=None,
+        )
+
+    def _layout(self, version, command):
+        from .layout import Floor
+        from .layout_import import IfcFloor
+
+        with self._changed:
+            if self._closed or self.version != version:
+                raise DesignError("The drawing changed.")
+            if command == "structure":
+                fixed = self.source["structure"]
+                return (
+                    f"Locked {len(fixed['columns'])} columns, {len(fixed['grid'])} grid lines and "
+                    f"{len(fixed['cores'])} core regions. "
+                    + (
+                        "Columns are demo assumptions at the detected lift banks."
+                        if fixed["demo"]
+                        else "Detected from "
+                        + (", ".join(fixed["layers"]) or "No structural annotations.")
+                    )
+                )
+            if self._job:
+                raise DesignError(
+                    "Stop the current operation before editing the floor."
+                )
+            floor = (
+                IfcFloor(self._base) if "ifc_floor" in self._base else Floor(self._base)
+            )
+            old = self._changes[-1]
+            if command == "undo":
+                if len(self._changes) < 2:
+                    return "Nothing to undo."
+                target = self._changes[-2]
+            elif command == "reset":
+                target = {}
+            else:
+                target = old
+                for edit in command:
+                    target = floor.solve(target, edit)
+            # Keep only the accepted floor as the basis for subsequent edits.
+            self._discard()
+            self._brief = None
+            stop = self._job = threading.Event()
+            self._live = self._new_live("layout", 1, self._base["height"])
+            threading.Thread(
+                target=self._edit_floor,
+                args=(stop, floor, command, old, target),
+                daemon=True,
+                name="layout-tools",
+            ).start()
+            labels = (
+                ", ".join(dict.fromkeys(k for e in command for k in e.rooms))
+                if isinstance(command, list)
+                else ""
+            )
+            return (
+                "Updating "
+                + (labels or "the typical floor")
+                + ". Fixed elements stay in place. The viewer will show the checked plan."
+            )
+
+    def _edit_floor(self, stop, floor, command, old, target):
+        from math import ceil
+
+        from shapely.geometry import Polygon
+
+        def publish(phase, agent, text, focus, scene=None):
+            with self._changed:
+                if self._job is not stop or stop.is_set():
+                    return False
+                live = self._live
+                live["phase"] = phase
+                live["agents"].clear()
+                live["agents"][agent] = {"focus": focus, "state": "tool", "text": text}
+                live["events"].append(
+                    {
+                        "id": len(live["events"]) + 1,
+                        "agent": agent,
+                        "state": "tool",
+                        "text": text,
+                    }
+                )
+                if scene:
+                    self._draft = scene
+                    self.version += 1
+                if self._visible:
+                    self._notify()
+                return True
+
+        try:
+            fixed = self.source["structure"]
+            bounds = self.source["bounds"]
+            publish(
+                "Reading constraints",
+                "Structure",
+                f"{len(fixed['columns'])} columns · {len(fixed['cores'])} core regions",
+                fixed["cores"][0] if fixed["cores"] else bounds,
+            )
+            keys = set(old) | set(target)
+            delta = {k: target.get(k, 0) - old.get(k, 0) for k in keys}
+            # Advance the actual geometry in bounded steps and validate each
+            # intermediate plan. Hidden jobs only need the final solution.
+            steps = (
+                min(12, max(3, ceil(max(map(abs, delta.values()), default=0) / 0.18)))
+                if self._visible
+                else 1
+            )
+            for index in range(1, steps + 1):
+                if stop.is_set():
+                    return
+                state = {k: old.get(k, 0) + delta[k] * index / steps for k in delta}
+                scene = floor.render(state, old)
+                info = scene["layout"]
+                affected = [s for s in info["spaces"] if s["moved"]]
+                current = affected[(index - 1) % len(affected)] if affected else None
+                focus = Polygon(current["shape"]).bounds if current else bounds
+                detail = (
+                    f"{index}/{steps} · {len(affected)} spaces"
+                    if not current
+                    else f"{current['id']} · {current['area']:.1f} m²"
+                )
+                if not publish("Adjusting layout", "Layout", detail, focus, scene):
+                    return
+                if self._visible and index < steps and stop.wait(0.15):
+                    return
+            publish(
+                "Checking openings",
+                "Access",
+                "Checking door and corridor geometry",
+                Polygon(info["corridors"][0]["shape"]).bounds,
+            )
+            floor.check(scene)
+            with self._changed:
+                if self._job is not stop:
+                    return
+                if command == "undo":
+                    self._changes.pop()
+                else:
+                    self._changes.append(target)
+                self.scene = self.source = scene
+                self._job = self._draft = None
+                self._live.update(state="complete", phase="Layout ready", agents={})
+                self.version += 1
+                self._notify()
+        except Exception as exc:
+            with self._changed:
+                if self._job is not stop:
+                    return
+                self._job = self._draft = None
+                self._live.update(
+                    state="failed",
+                    phase=str(exc)[:160]
+                    if isinstance(exc, ValueError)
+                    else "Could not validate the layout.",
+                    agents={},
+                )
+                self.version += 1
+                self._notify()
+
     def start(self, version, brief):
         with self._changed:
             if self._closed or version != self.version or not self.source:
@@ -230,24 +446,7 @@ class PreviewChannel:
             self._discard()
             stop = self._job = threading.Event()
             self.scene = self.source
-            self._live = dict(
-                mode=brief.mode,
-                storeys=brief.storeys,
-                height=brief.height,
-                built=1,
-                state="running",
-                phase="Starting agents",
-                agents={},
-                events=deque(maxlen=384),
-                rejected={},
-                slabProfile=None,
-                walls=[],
-                wallAgents=[],
-                slab=False,
-                routes=[],
-                placed=[],
-                step=None,
-            )
+            self._live = self._new_live(brief.mode, brief.storeys, brief.height)
             worker = threading.Thread(
                 target=self._run,
                 args=(stop, self.source, brief),
@@ -327,13 +526,34 @@ class PreviewChannel:
                 raise ValueError("This job is no longer active.")
             self._job.set()
             self._job = None
-            self._live.update(state="stopped", phase="Generation stopped", agents={})
+            if self._live["mode"] == "layout":
+                self._draft = None
+                self.version += 1
+                self._live.update(state="stopped", phase="Layout unchanged", agents={})
+            else:
+                self._live.update(
+                    state="stopped", phase="Generation stopped", agents={}
+                )
             self._notify()
             return {"version": self.version}
 
     def export(self, version, layer):
         from .preview_ifc import preview_ifc
 
+        if layer in ("plan", "json"):
+            from .layout_ifc import handoff
+
+            with self._changed:
+                if (
+                    self._closed
+                    or version != self.version
+                    or self._job
+                    or not self.source
+                    or not self.source.get("layout")
+                ):
+                    raise ValueError("No accepted layout available.")
+                source = self.source
+            return handoff(source, layer)
         with self._changed:
             if version != self.version or not self._result:
                 raise ValueError("No completed model available.")
@@ -348,7 +568,7 @@ class PreviewChannel:
         with self._changed:
             self._closed = True
             self._discard()
-            self.source = self.scene = None
+            self._base = self.source = self.scene = None
 
 
 def find_channel(token):
